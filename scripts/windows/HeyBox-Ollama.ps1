@@ -5,7 +5,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [ValidateSet('Check', 'Models', 'Test', 'Serve')]
+    [ValidateSet('Check', 'Models', 'Test', 'Dialogue', 'Serve')]
     [string]$Action = 'Check',
     [string]$Address = '127.0.0.1',
     [ValidateRange(1024, 65535)]
@@ -67,7 +67,11 @@ function Invoke-HeyBoxJson([string]$Path, [hashtable]$Body) {
         try {
             $response = $client.SendAsync($request).GetAwaiter().GetResult()
         } catch {
-            throw "无法读取 $Path，请核对服务、地址、端口和超时。"
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -is [OperationCanceledException] -or $cause -is [TimeoutException]) {
+                throw "读取 $Path 超过 60 秒。请检查模型是否加载完成。"
+            }
+            throw "无法读取 $Path，请核对服务、地址和端口。"
         }
         if ([int]$response.StatusCode -ne 200) {
             throw "$Path 返回 HTTP $([int]$response.StatusCode)。"
@@ -138,16 +142,40 @@ try {
     }
     if (-not $Model -or -not ($local -ccontains $Model)) { throw '请用 -Model 指定 Models 中显示的完整本地模型名。' }
     # Match HeyBox's direct chat body. Never echo model output or HTTP error bodies.
-    $answer = Invoke-HeyBoxJson '/v1/chat/completions' @{
-        model = $Model
-        messages = @(
-            @{ role = 'system'; content = '请用一句简短的中文回答。' }
-            @{ role = 'user'; content = '请说你好。' }
-        )
+    $system = '请用一句简短的中文回答。'
+    $questions = @('请说你好。')
+    if ($Action -eq 'Dialogue') {
+        $catalog = Invoke-HeyBoxJson '/v1/models'
+        if ($catalog.data -isnot [array] -or $Model -cnotin $catalog.data.id) {
+            throw '模型未出现在 HeyBox 使用的 /v1/models 目录。'
+        }
+        Write-Host "模型目录包含  $Model"
+        $system = '你是智能音箱 HeyBox，小名小飞。请用简短自然的中文回答，控制在一百字以内，避免表格和 Markdown。'
+        $questions = @('我给小猫起名叫栗子。请只回答“记住了”。','我给小猫起了什么名字？只回答名字。')
     }
-    if ($answer.choices -isnot [array] -or $answer.choices[0].message.content -isnot [string] -or
-        [string]::IsNullOrWhiteSpace($answer.choices[0].message.content)) {
-        throw '问答接口未返回 HeyBox 所需的文本。'
+    $messages = @(@{ role = 'system'; content = $system })
+    $turn = 0
+    foreach ($question in $questions) {
+        $turn++
+        $messages += @{ role = 'user'; content = $question }
+        $body = @{ model = $Model; messages = $messages }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $answer = Invoke-HeyBoxJson '/v1/chat/completions' $body
+        $timer.Stop()
+        if ($answer.choices -isnot [array] -or $answer.choices[0].message.content -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($answer.choices[0].message.content)) {
+            throw '问答接口未返回 HeyBox 所需的文本。'
+        }
+        $content = $answer.choices[0].message.content.Trim()
+        if ($Action -eq 'Dialogue' -and $content -match '<\s*/?\s*(think(ing)?|analysis|reasoning)\b') {
+            throw '回答正文包含思考标签，已停止追问。请检查模型模板和推理参数。'
+        }
+        $messages += @{ role = 'assistant'; content = $content }
+        Write-Host ("第 {0} 轮收到完整响应，用时 {1} 毫秒。" -f $turn, $timer.ElapsedMilliseconds)
+    }
+    if ($Action -eq 'Dialogue') {
+        if ($content -notmatch '^栗子[。！.!]?$') { throw '已返回文本，但第二轮未按要求只回答小猫的名字。' }
+        Write-Host '追问通过，第二轮复述了第一轮提供的名字。'
     }
     Write-Host "问答接口已返回文本  $BaseUrl/v1  $Model"
     try {

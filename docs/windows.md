@@ -67,10 +67,13 @@ ollama.exe list
 ```powershell
 .\scripts\windows\HeyBox-Ollama.ps1 -Action Models
 .\scripts\windows\HeyBox-Ollama.ps1 -Action Test -Model 'qwen3:4b'
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Dialogue -Model 'qwen3:4b'
 ```
 
 - `Models` 读取 [GET /api/tags](https://docs.ollama.com/api/tags)，过滤带远程模型标记和常见云标签的条目。清单为空时需自行准备模型。
 - `Test` 会加载所选模型，向 [POST /v1/chat/completions](https://docs.ollama.com/api/openai-compatibility) 发一句固定的中文测试请求，检查 `choices[0].message.content` 有没有非空文本。脚本不输出回答正文，不使用代理，不跟随重定向。单次请求限 60 秒，响应上限 1 MiB。
+- `Dialogue` 还会核对 `/v1/models` 目录，按 HeyBox 的直连提示和消息格式测试两轮问答。首轮告诉模型小猫叫“栗子”，第二轮带上对话历史，只问名字。只在第二轮按要求答出“栗子”时显示通过，名字后可带句号或感叹号。出现额外解释会导致该项未通过。正文中出现思考标签时，检查会停止，以免传入下一轮。测试不用麦克风，不显示回答正文。
+- 两轮各自计时，从发出请求到收到并解析完整响应，不含识别、语音合成或播放。首次加载模型可能明显慢于连续问答。若下载已校验但首次问答失败，等原服务退出后用 `Start` 复用本地文件，再执行 `Dialogue`。见[Windows 本机实测](validation.md#windows-本机问答)。
 - 成功后从 [GET /api/ps](https://docs.ollama.com/api/ps) 读取该模型的显存用量。可用指向同一实例的 `ollama ps` 复核 `PROCESSOR`，`100% GPU` 表示模型全部加载到显卡。显存不够或回答太慢，关闭占用显存的程序，优先试更小的本地模型。
 - 复用已有服务时，先核实其本地模式和模型来源。清单过滤无法约束服务端实际路由。Windows 本机测试通过也不能证明 NAS 已经连通。
 

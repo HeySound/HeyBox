@@ -11,6 +11,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from . import network as outbound
+from .speech_text import without_reasoning
 
 
 class ModelError(RuntimeError):
@@ -145,7 +146,10 @@ class Models:
         messages.append({"role": "user", "content": text})
         body = json.dumps({"model": self.chat.model, "messages": messages}).encode()
         data = self.chat.post("对话", "/chat/completions", body, "application/json")
-        answer = _text(data, "对话", "choices", 0, "message", "content")
+        # Some servers put reasoning blocks in content. Don't replay those on follow-ups.
+        answer = without_reasoning(_text(data, "对话", "choices", 0, "message", "content")).strip()
+        if not answer:
+            raise ModelError("对话未返回有效文本")
         with self._lock:
             start_timer = not self._history
             self._history.append((now + 300, text, answer))

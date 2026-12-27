@@ -114,6 +114,37 @@ class OllamaTest(unittest.TestCase):
         self.invoke("Test", "-Model", MODEL)
         self.assertEqual(self.routes()[-1], ("GET", PS))
 
+    def test_dialogue_carries_context_and_checks_answer(self):
+        self.server.responses["/v1/models"] = 200, {"data": [{"id": MODEL}]}
+        self.server.responses[CHAT] = 200, {"choices": [{"message": {"content": "栗子。"}}]}
+        output = self.invoke("Dialogue", "-Model", MODEL)
+        self.assertIn("追问通过", output)
+        self.assertNotIn("栗子", output)
+        prompts = [json.loads(body)["messages"] for _, path, _, body in self.server.calls if path == CHAT]
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(prompts[1][:2], prompts[0])
+        self.assertEqual(prompts[1][2], {"role": "assistant", "content": "栗子。"})
+        self.assertEqual(prompts[1][3]["role"], "user")
+        self.assertNotIn("栗子", prompts[1][3]["content"])
+
+    def test_dialogue_requires_exact_catalog_id_and_expected_reply(self):
+        self.server.responses["/v1/models"] = 200, {"data": [{"id": MODEL.upper()}]}
+        self.invoke("Dialogue", "-Model", MODEL, success=False)
+        self.assertEqual(self.routes(), [("GET", TAGS), ("GET", "/v1/models")])
+        self.server.responses["/v1/models"] = 200, {"data": [{"id": MODEL}]}
+        self.invoke("Dialogue", "-Model", MODEL, success=False)
+        self.assertEqual(self.routes().count(("POST", CHAT)), 2)
+
+    def test_dialogue_stops_before_replaying_inline_thinking(self):
+        self.server.responses["/v1/models"] = 200, {"data": [{"id": MODEL}]}
+        for text in ("<Think>private-response</Think>记住了。", "private-response</analysis>"):
+            with self.subTest(text=text):
+                self.server.responses[CHAT] = 200, {"choices": [{"message": {"content": text}}]}
+                output = self.invoke("Dialogue", "-Model", MODEL, success=False)
+                self.assertIn("思考标签", output)
+                self.assertEqual(self.routes(), [("GET", TAGS), ("GET", "/v1/models"), ("POST", CHAT)])
+                self.assertEqual(set(json.loads(self.server.calls[-1][3])), {"model", "messages"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@
 
 [桌面与手机界面](docs/interface.md) · [语音控制与 Agent 接入](docs/agents.md) · [开源方案调研](docs/research.md) · [安装与实机验收](docs/setup.md) · [Windows 显卡接入](docs/windows.md) · [构建与依赖](docs/dependencies.md) · [测试记录](docs/validation.md)
 
-> **0.5.1 开发版**　已在 x86_64 飞牛上安装和升级未签名原生包，验证管理页、USB 输入输出列表和内置语音模型加载。麦克风默认关闭。实机采集、播放、飞牛曲库和显卡问答尚待验收。内置合成语音的回转识别表现较差，见[测试记录](docs/validation.md)。
+> **0.5.1 开发版**　已在 x86_64 飞牛上安装和升级未签名原生包，验证管理页、USB 输入输出列表和内置语音模型加载。麦克风默认关闭。Windows 本机已用 RTX 3060 Laptop 6 GB 和 Qwen3 4B 完成中文问答和追问。NAS 调用显卡电脑、真人语音、实际播放和飞牛曲库仍待验收。内置合成语音的回转识别表现较差，见[测试记录](docs/validation.md)。
 
 ## 界面
 

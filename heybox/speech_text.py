@@ -38,7 +38,7 @@ _SENTENCE_END = tuple(".!?:;,。！？：；，…")
 _LIMIT = 160
 
 
-def _without_reasoning(text: str) -> str:
+def without_reasoning(text: str) -> str:
     """Discard nested or unfinished private spans, including a leading orphan tail."""
     parts = []
     depth = start = 0
@@ -61,7 +61,7 @@ def make_speakable(text: str) -> str:
     if not text:
         return ""
 
-    text = _without_reasoning(text)
+    text = without_reasoning(text)
     text = _CODE_BLOCK.sub("\n", text)
     text = _INLINE_CODE.sub(r"\1", text)
     text = _LINK.sub(r"\1", text)

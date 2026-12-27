@@ -111,6 +111,23 @@ class ModelsTest(unittest.TestCase):
             self.assertFalse(self.models._history)
 
     @patch("heybox.models.Timer")
+    def test_hidden_spans_never_enter_the_next_request(self, timer):
+        reply = "<THINK>hidden<analysis>nested</analysis></THINK>\n **栗子**。"
+        self.server.result = (200, json.dumps({"choices": [{"message": {"content": reply}}]}).encode())
+        self.assertEqual(self.models.reply("取个名字"), "**栗子**。")
+        self.models.reply("叫什么名字")
+        messages = json.loads(self.server.calls[-1][2])["messages"]
+        self.assertEqual(messages[-2], {"role": "assistant", "content": "**栗子**。"})
+
+    def test_hidden_only_reply_is_not_remembered(self):
+        for text in ["<think>hidden</think>", "hidden</think>", "<reasoning>hidden"]:
+            with self.subTest(text=text):
+                self.server.result = (200, json.dumps({"choices": [{"message": {"content": text}}]}).encode())
+                with self.assertRaisesRegex(ModelError, "未返回有效文本"):
+                    self.models.reply("取个名字")
+                self.assertFalse(self.models._history)
+
+    @patch("heybox.models.Timer")
     def test_reset_drops_model_history_and_pending_timer(self, timer):
         self.models.reply("旧问题")
         self.models.reset()
