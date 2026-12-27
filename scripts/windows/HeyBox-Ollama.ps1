@@ -84,7 +84,8 @@ function Invoke-HeyBoxJson([string]$Path, [hashtable]$Body) {
     }
 }
 
-$lan = @(Get-HeyBoxLanAddress)
+$lan = @()
+if ($Action -eq 'Check' -or $AllowLan) { $lan = @(Get-HeyBoxLanAddress) }
 if ($Address -notmatch '^[0-9.]+\z' -or
     ($Address -ne '127.0.0.1' -and (-not $AllowLan -or $Address -notin $lan))) {
     throw '默认地址为 127.0.0.1。局域网需同时传 -AllowLan 和 -Address，使用 Check 列出的本机私网 IPv4。'

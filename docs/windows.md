@@ -11,7 +11,28 @@
 
 ## 1. 在 Windows 准备 Ollama
 
-已有本地服务和模型时跳到下方检查。首次配置用普通用户登录 Windows，建议使用下文要远程登录的同一个本地标准账号。先按 [Windows 要求](https://docs.ollama.com/windows)核对系统和 NVIDIA 驱动，再从 [Ollama 官网](https://ollama.com/download/windows)下载并运行 `OllamaSetup.exe`。默认安装到当前账号，打开后在后台提供 `127.0.0.1:11434` 服务。无需把模型端口加入防火墙例外。
+已有本地服务和模型时跳到下方检查。首次配置可选择独立目录或常规安装。
+
+### 普通账号下的独立目录
+
+在 x64 Windows 上，用普通权限打开 64 位 PowerShell，在仓库根目录运行 [HeyBox-LocalAI.ps1](../scripts/windows/HeyBox-LocalAI.ps1)。保留同目录的 [HeyBox-Ollama.ps1](../scripts/windows/HeyBox-Ollama.ps1)。先执行第一行查看电脑情况，确认要下载安装再执行第二行。
+
+```powershell
+.\scripts\windows\HeyBox-LocalAI.ps1
+.\scripts\windows\HeyBox-LocalAI.ps1 -Action Prepare
+```
+
+- `Prepare` 首次从 [Ollama 官方发布页](https://github.com/ollama/ollama/releases/tag/v0.40.26)下载约 1.81 GB 的 Windows x64 运行包，校验固定的 SHA256 后解压，再通过 Ollama 下载约 2.5 GB 的 `qwen3:4b`。运行包、解压目录和独立模型目录保留在 `%LOCALAPPDATA%\HeyBox`。首次下载请预留 12 GiB。Ollama 自身也可能写入用户目录。
+- `Start` 复用已有文件和模型。两种启动方式都只用 `127.0.0.1:11434`，核实监听地址和进程归属后发一次固定的中文问答，显示显存占用。已有服务占用端口时立即停止。工具不设置开机启动、不需要开放防火墙端口。
+- 保留窗口供 NAS 隧道调用。按 Ctrl+C 结束本次服务。以后在同一用户下重新启动只需下方命令。普通安装的 Ollama 可能使用另一份模型目录。
+
+```powershell
+.\scripts\windows\HeyBox-LocalAI.ps1 -Action Start
+```
+
+### 常规安装
+
+首次配置用普通用户登录 Windows，建议使用下文要远程登录的同一个本地标准账号。先按 [Windows 要求](https://docs.ollama.com/windows)核对系统和 NVIDIA 驱动，再从 [Ollama 官网](https://ollama.com/download/windows)下载并运行 `OllamaSetup.exe`。默认安装到当前账号，打开后在后台提供 `127.0.0.1:11434` 服务。无需把模型端口加入防火墙例外。
 
 新开普通 PowerShell 窗口，确认使用默认本机服务。下面的 [pull 命令](https://docs.ollama.com/cli)会联网下载模型并占用磁盘空间，只需准备一次。
 
