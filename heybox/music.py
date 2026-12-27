@@ -3,6 +3,7 @@
 import hashlib
 import http.client
 import json
+import re
 import secrets
 import unicodedata
 from dataclasses import dataclass
@@ -48,6 +49,28 @@ def _response(body: bytes) -> dict:
             raise MusicError("请检查音桥账号和密码")
         raise MusicError("音桥请求失败，请检查曲库权限和服务状态")
     return root
+
+
+def _items(body, group, key):
+    result = _response(body).get(group)
+    if not isinstance(result, dict) or not isinstance(result.get(key, []), list):
+        raise MusicError(_BAD_RESPONSE)
+    return result.get(key, [])
+
+
+def _valid(value):
+    return isinstance(value, str) and value.isprintable() and bool(value.strip())
+
+
+def _tracks(items):
+    tracks = []
+    for item in items:
+        if (isinstance(item, dict) and _valid(item.get("id")) and _valid(item.get("title"))
+                and (item.get("artist") in ("", None) or _valid(item["artist"]))):
+            tracks.append(Track(item["id"], item["title"], item.get("artist") or ""))
+        if len(tracks) >= 100:
+            break
+    return tracks
 
 
 class Music:
@@ -131,21 +154,10 @@ class Music:
         return tracks
 
     def _find(self, query: str, artist: str) -> list[Track]:
-        root = _response(self._post("search3", query=query, artistCount=0,
-                                    albumCount=0, songCount=30))
-        result = root.get("searchResult3")
-        if not isinstance(result, dict) or not isinstance(result.get("song", []), list):
-            raise MusicError(_BAD_RESPONSE)
+        body = self._post("search3", query=query, artistCount=0, albumCount=0, songCount=30)
         needle, singer = _key(query), _key(artist)
         tracks = []
-        for item in result.get("song", []):
-            if not isinstance(item, dict):
-                continue
-            fields = item.get("id"), item.get("title"), item.get("artist", "")
-            if (not all(isinstance(field, str) and field.isprintable() for field in fields)
-                    or not fields[0].strip() or not fields[1].strip()):
-                continue
-            track = Track(*fields)
+        for track in _tracks(_items(body, "searchResult3", "song")):
             name, by = _key(track.title), _key(track.artist)
             if singer and singer not in by:
                 continue
@@ -155,6 +167,32 @@ class Music:
             _key(t.title) != needle, bool(singer) and _key(t.artist) != singer,
             needle not in _key(t.title),
         ))
+
+    def random_songs(self) -> list[Track]:
+        return _tracks(_items(self._post("getRandomSongs", size=30), "randomSongs", "song"))
+
+    def favorites(self) -> list[Track]:
+        return _tracks(_items(self._post("getStarred2", size=100), "starred2", "song"))
+
+    def playlist(self, name: str) -> list[Track]:
+        needle = _key(name)
+        if not needle:
+            return []
+        lists = _items(self._post("getPlaylists"), "playlists", "playlist")
+        entries = [(item["id"], _key(item["name"])) for item in lists
+                   if isinstance(item, dict) and _valid(item.get("name")) and _valid(item.get("id"))]
+        matches = {key for key, title in entries if title == needle}
+        # A local ASR may spell 轻音乐 as 情音乐. Never guess among homophones.
+        if not matches and re.fullmatch(r"[一-龥]{2,16}", needle):
+            from pypinyin import lazy_pinyin
+            sounds = lazy_pinyin(needle)
+            matches = {key for key, title in entries if len(title) == len(needle)
+                       and re.fullmatch(r"[一-龥]+", title) and lazy_pinyin(title) == sounds}
+        if len(matches) > 1:
+            raise MusicError("有多个同名或同音歌单，请先在飞牛音乐里区分名称")
+        if not matches:
+            return []
+        return _tracks(_items(self._post("getPlaylist", id=matches.pop()), "playlist", "entry"))
 
     def download(self, track: Track) -> bytes:
         return self._post("stream", id=track.id)

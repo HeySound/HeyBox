@@ -2,9 +2,10 @@
 import re
 from time import monotonic
 
-from . import settings, skills
+from . import settings, skills, weather
 from .models import ModelError
 from .music import MusicError
+from .timers import Timers
 from .volume import parse_volume
 
 COMMANDS = {
@@ -12,15 +13,32 @@ COMMANDS = {
     "继续播放": "resume", "恢复播放": "resume", "继续放歌": "resume", "继续": "resume",
     "停止播放": "stop", "停止音乐": "stop", "停止": "stop", "关掉音乐": "stop", "别放了": "stop",
     "下一首": "next", "换一首": "next", "切歌": "next", "上一首": "prev",
+    "暂停一下": "pause", "停一下": "pause", "音乐暂停": "pause", "继续放": "resume",
+    "终止": "stop", "停歌": "stop", "别再放了": "stop", "不要放了": "stop", "不听了": "stop",
+    "单曲循环": "repeat", "循环播放这首歌": "repeat", "列表循环": "loop",
+    "取消单曲循环": "normal", "取消循环": "normal", "顺序播放": "normal",
+    "放歌": "random", "放点音乐": "random", "来点音乐": "random", "播放音乐": "random",
+    "随机播放": "random", "随机播放音乐": "random", "随便放点音乐": "random",
+    "随便放首歌": "random", "随机放歌": "random", "放首歌": "random", "放音乐": "random",
 }
 
 
 def intent(text):
-    phrase = re.sub(r"^(?:请)?(?:帮我|给我|麻烦)?", "", text.strip()).strip(" ，,.。？！?!")
-    command = COMMANDS.get(phrase.replace(" ", ""))
+    phrase = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", text.strip()).strip(" ，,.。？！?!")
+    short = "".join(phrase.split())
+    command = COMMANDS.get(short)
     if command:
         return command, ""
-    match = re.fullmatch(r"(?:播放|我想听|来一首|放一首|点播|放个|放首|点一首)\s*(.+)", phrase)
+    if re.fullmatch(r"(?:(?:把|将)?(?:音乐|歌曲|歌|这首歌)(?:关(?:掉|闭|了)?|停(?:下|掉|止|了)?|终止)"
+                    r"|(?:停止|结束|终止|关掉|关闭|关|停掉|停下)(?:播放)?(?:音乐|歌曲|歌|放歌|播放|这首歌))"
+                    r"(?:了|吧)?", short):
+        return "stop", ""
+    if re.fullmatch(r"(?:播放|我想听|放一下|放)(?:我的?)?(?:收藏|喜欢)的?(?:音乐|歌|歌曲|歌单)?", short):
+        return "favorites", ""
+    playlist = re.fullmatch(r"(?:播放|我想听|放一下|放)(?:我的)?歌单[，,：:\s]*(.+)", phrase)
+    if playlist:
+        return "playlist", playlist[1].strip()
+    match = re.fullmatch(r"(?:播放|我想听|来一首|放一首|点播|放个|放首|点一首|放几首|来几首|放一下)\s*(.+)", phrase)
     if match:
         return "play", match[1].strip()
     return "chat", text
@@ -39,6 +57,59 @@ class SpeakerHarness:
         self.tracks = []
         self.index = 0
         self._volume_until = 0
+        self.weather = weather.Weather(config["weather_city"], config["network"])
+        self.timers = Timers()
+        self.order = "single"
+        self.pending = None
+
+    def inherit(self, previous, *, same_library, same_network):
+        self.timers = previous.timers
+        if same_library:
+            self.tracks, self.index, self.order = previous.tracks, previous.index, previous.order
+            if same_network:
+                self.pending = previous.pending
+            elif previous.pending is not None:
+                previous.pending[1].cancel()
+                self.player.finished.set()
+        else:
+            previous._cancel_pending()
+            if self.player.song is None:
+                self.player.stop()
+                self.timers.sleep = None
+
+    def _playing(self):
+        return (self.player.song is not None or self.pending is not None
+                or (bool(self.tracks) and self.player.finished.is_set()))
+
+    def _cancel_pending(self):
+        if self.pending is not None:
+            self.pending[1].cancel()
+            self.pending = None
+
+    def advance(self, executor):
+        """Called between microphone frames. Only the audio worker may commit a track."""
+        if self.timers.sleep is not None and monotonic() >= self.timers.sleep:
+            self._control("stop", "")
+            return
+        if not self.tracks or self.player.paused:
+            return
+        if self.pending is not None:
+            index, future = self.pending
+            if future.done():
+                self.pending = None
+                self.player.play(future.result())
+                self.index = index
+            return
+        if not self.player.finished.is_set():
+            return
+        self.player.finished.clear()
+        index = self.index if self.order == "repeat" else self.index + 1
+        if self.order == "loop":
+            index %= len(self.tracks)
+        if self.order == "single" or index >= len(self.tracks):
+            self.timers.sleep = None
+            return
+        self.pending = index, executor.submit(self.music.download, self.tracks[index])
 
     def reset_dialog(self):
         self.models.reset()
@@ -53,7 +124,7 @@ class SpeakerHarness:
             self._volume_until = now + 30
             return self.player.adjust_music(adjustment)
         phrase = "".join(text.split()).strip("，,。.！!？?")
-        if re.fullmatch(r"(?:(?:现在|当前)的?)?(?:音乐的?)?音量是?多少|当前音量", phrase):
+        if re.fullmatch(r"(?:(?:现在|当前)的?)?(?:音乐的?)?(?:音量是?多少|声音多大|声音大小)|当前音量", phrase):
             self._volume_until = now + 30
             level = self.player.music_level()
             if level.endswith("%"):
@@ -62,6 +133,14 @@ class SpeakerHarness:
         if phrase in ("结束对话", "重新开始对话", "新对话", "开启新对话"):
             self.reset_dialog()
             return
+        timer = self.timers.command(phrase, self._playing())
+        if timer:
+            return timer
+        forecast = weather.parse(phrase)
+        if forecast and (self.weather.default_city or self.mode == "off"):
+            if self.weather.default_city:
+                self.status("正在查询天气")
+            return self.weather.report(*forecast)
         answer = skills.answer(phrase, player=self.player, mode=self.mode, music_ready=self.music is not None)
         if answer is not None:
             return answer
@@ -82,21 +161,43 @@ class SpeakerHarness:
 
     def _control(self, action, query):
         if action == "stop":
+            self._cancel_pending()
             self.player.stop()
-            self.tracks.clear()
+            self.tracks = []
+            self.index, self.order, self.timers.sleep = 0, "single", None
+            return
+        if action in ("repeat", "loop", "normal"):
+            if not self.tracks or not self._playing():
+                raise MusicError("请先播放音乐")
+            self.order = action
+            if self.pending is not None:
+                self._cancel_pending()
+                self.player.finished.set()
             return
         if action in ("pause", "resume"):
-            if self.player.song is None:
+            if not self._playing():
                 raise MusicError("当前没有可以控制的音乐")
             self.player.paused = action == "pause"
             return
         if self.music is None:
             raise MusicError("请先配置飞牛音乐的音桥账号")
-        if action == "play":
+        order = self.order
+        if action in ("play", "random", "favorites", "playlist"):
             self.status("正在搜索飞牛音乐")
-            tracks, index = self.music.search(query), 0
+            index = 0
+            order = "normal"
+            if action == "random":
+                tracks = self.music.random_songs()
+            elif action == "favorites":
+                tracks = self.music.favorites()
+            elif action == "playlist":
+                tracks = self.music.playlist(query)
+            else:
+                tracks = self.music.search(query)
+                if not query.endswith(("的歌", "的歌曲", "的音乐")):
+                    order = "single"
             if not tracks:
-                raise MusicError("曲库里没有找到这首歌")
+                raise MusicError("曲库里没有找到这首歌" if action == "play" else "没有找到可播放的曲目")
         else:
             if len(self.tracks) < 2:
                 raise MusicError("本次搜索没有其他曲目")
@@ -104,4 +205,5 @@ class SpeakerHarness:
             index = (self.index + (1 if action == "next" else -1)) % len(tracks)
         self.status("正在读取歌曲")
         self.player.play(self.music.download(tracks[index]))
-        self.tracks, self.index = tracks, index
+        self._cancel_pending()
+        self.tracks, self.index, self.order = tracks, index, order

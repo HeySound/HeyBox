@@ -52,6 +52,50 @@ class MusicTests(unittest.TestCase):
         self.music = Music(f"http://127.0.0.1:{server.server_port}/bridge/", "测试", "test-only")
         self.track = Track("id/A&9", "测试曲", "虚拟乐团")
 
+    def test_collections_use_read_only_endpoints_and_exact_list_name(self):
+        row = vars(self.track)
+        self.server.replies.extend([
+            reply(randomSongs={"song": [None, row]}),
+            reply(starred2={"song": [row] * 101}),
+            reply(playlists={"playlist": [{"id": "A", "name": "测试一"}, {"id": "B", "name": "测试"}]}),
+            reply(playlist={"entry": [row]}),
+        ])
+        self.assertEqual(self.music.random_songs(), [self.track])
+        self.assertEqual(len(self.music.favorites()), 100)
+        self.assertEqual(self.music.playlist("测 试"), [self.track])
+        self.assertEqual(self.server.calls[-1][2]["id"], "B")
+        self.assertEqual([call[0] for call in self.server.calls],
+                         [f"/bridge/rest/{m}.view" for m in
+                          ("getRandomSongs", "getStarred2", "getPlaylists", "getPlaylist")])
+
+    def test_playlist_prefers_literal_name_then_unique_local_pronunciation(self):
+        opts = [{"id": "A", "name": "轻音乐"}, {"id": "B", "name": "情音乐"}]
+        entries = reply(playlist={"entry": [vars(self.track)]})
+        self.server.replies.extend([
+            reply(playlists={"playlist": opts}), entries,
+            reply(playlists={"playlist": opts[:1]}), entries,
+            reply(playlists={"playlist": opts}),
+        ])
+        self.assertEqual(self.music.playlist("情音乐"), [self.track])
+        self.assertEqual(self.server.calls[-1][2]["id"], "B")
+        self.assertEqual(self.music.playlist("情音乐"), [self.track])
+        self.assertEqual(self.server.calls[-1][2]["id"], "A")
+        with self.assertRaisesRegex(MusicError, "同音"):
+            self.music.playlist("清音乐")
+        self.assertEqual(len(self.server.calls), 5)
+
+    def test_playlist_does_not_guess_or_trust_malformed_results(self):
+        self.server.replies.extend([
+            reply(playlists={"playlist": [{"id": "1", "name": "测试歌单"}]}),
+            reply(playlists={"playlist": [{"id": "1", "name": "测试"}, {"id": "2", "name": "测试"}]}),
+            reply(playlists={"playlist": "not a list"}),
+        ])
+        self.assertEqual(self.music.playlist("测试"), [])
+        with self.assertRaisesRegex(MusicError, "同名"):
+            self.music.playlist("测试")
+        with self.assertRaisesRegex(MusicError, "格式"):
+            self.music.playlist("测试")
+
     def test_ping_search_stream_post_with_fresh_credentials(self):
         self.server.replies.extend([
             reply(),

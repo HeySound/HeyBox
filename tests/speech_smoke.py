@@ -61,7 +61,7 @@ def test(folder):
         bridge = stack.enter_context(patch.object(settings, "music")).return_value
         bridge.search.return_value = [Track("1", "测试歌曲", "测试歌手")]
         bridge.download.return_value = audio.wav(bytes(16000))
-        box = assistant.Assistant(dict(settings.DEFAULTS, music_username="stub"), player,
+        box = assistant.Assistant(dict(settings.DEFAULTS, music_username="stub", weather_city="广州"), player,
                                   lambda *_: None)
         reply = stack.enter_context(patch.object(box.models, "reply", return_value="你好，我是小飞。"))
         speak = stack.enter_context(patch.object(box.models, "speak", wraps=box.models.speak))
@@ -82,6 +82,36 @@ def test(folder):
         turn("当前播放状态")
         assert "暂停" in speak.call_args.args[0], speak.call_args
         turn("为什么天空是蓝色的")
+        turn("音乐声音大一点")
+        assert player.music_level() == "30%"
+        turn("音乐声音小一点")
+        assert player.music_level() == "20%"
+        turn("音乐静音")
+        assert player.music_level() == "已静音"
+        turn("取消静音")
+        assert player.music_level() == "20%"
+        turn("终止播放")
+        assert not player.song and not box.harness.tracks
+        bridge.favorites.return_value = bridge.search.return_value
+        turn("播放我的收藏")
+        bridge.favorites.assert_called_once()
+        turn("半小时后停歌")
+        assert box.harness.timers.sleep
+        turn("停止播放")
+        assert not player.song and not box.harness.timers.sleep
+        turn("设置五分钟倒计时")
+        assert box.harness.timers.countdown
+        turn("明天早上八点叫我起床")
+        assert box.harness.timers.alarm.hour == 8
+        with patch.object(box.harness.weather, "report", return_value="广州明天小雨。") as weather:
+            turn("今天天气怎么样")
+            weather.assert_called_once_with("", "今天")
+            turn("明天广州会下雨吗")
+            weather.assert_called_with("广州", "明天")
+        bridge.random_songs.return_value = bridge.search.return_value
+        turn("随便放点音乐")
+        bridge.random_songs.assert_called_once()
+        turn("暂停音乐")
         reply.assert_not_called()
         assert player.paused
         box = assistant.Assistant(dict(settings.DEFAULTS, dialog="model"), player, lambda *_: None)

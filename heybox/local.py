@@ -24,6 +24,8 @@ def recognizer():
         "asr", ("tokens.txt", "encoder.onnx", "decoder.onnx", "joiner.onnx"))
     return sherpa.OnlineRecognizer.from_transducer(
         tokens=tokens, encoder=encoder, decoder=decoder, joiner=joiner,
+        decoding_method="modified_beam_search", hotwords_score=1.5,
+        hotwords_file=str(Path(__file__).with_name("commands.txt")),
         num_threads=2, provider="cpu")
 
 

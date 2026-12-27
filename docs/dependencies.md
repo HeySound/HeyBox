@@ -50,3 +50,8 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 - NumPy 的 Linux 轮子含 OpenBLAS、LAPACK、libgfortran 与 libquadmath。随附文件列明 GCC 运行库例外、LGPL 等条款，须对照实际打包的共享库复核再分发条件。以上是文件盘点，尚未完成发布许可审核。
 - 飞牛 Python 3.12 运行时、声卡与设备权限、[音桥](https://github.com/qianlipp/fn-music-bridge)及飞牛音乐由 NAS 单独提供。对话端点和可选的外部语音端点单独部署或配置，推理框架、模型权重及云服务的许可和数据处理条款各自核对。打包过程不连接这些服务。
 - 在目标 fnOS 上验证动态加载、麦克风与扬声器、安装升级和停启。正式包另外完成[开发者签名](https://developer.fnnas.com/docs/quick-started/app-signing/)，调试包不能直接上架。
+
+## 可选天气服务与城市数据
+
+- `app/heybox/cities.txt` 取自 [GeoNames](https://www.geonames.org/) 的 [cities15000](https://download.geonames.org/export/dump/cities15000.zip)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可使用。本版摘选 378 个地点，整理为简体中文常用名，经纬度四舍五入到小数点后两位。源压缩包 SHA-256 为 `5f51364a6f016c6a957c30716a0bd2a358bd949e8f089b636e9e47fe7f1edcee`。
+- 预报数据来自 [Open-Meteo](https://open-meteo.com/)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 将天气代码转为中文，温度和概率取整。预报数据未随包分发。默认关闭，设置城市后才可查询。公共免费接口仅限非商业用途，参见[条款](https://open-meteo.com/en/terms)与[用量限制](https://open-meteo.com/en/pricing)。商业部署需另行安排有相应授权的服务。

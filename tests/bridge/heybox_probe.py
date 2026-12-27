@@ -24,6 +24,10 @@ assert client.search("Song One","Other Artist")==[]
 selected=client.search("虚拟乐团的《测试曲》")
 assert selected==[Track("track-1","测试曲","虚拟乐团")]
 print("search3 English exact, missing, mismatched artist and Chinese split OK")
+assert "track-1" in {t.id for t in client.random_songs()}
+assert [t.id for t in client.favorites()] == ["favorite-1"]
+assert [t.id for t in client.playlist("测试歌单")] == ["track-1"]
+print("random songs, favorites, playlists and entries OK")
 data=client.download(selected[0])
 with wave.open(io.BytesIO(data)) as wav:
     assert wav.getnframes()==1600 and wav.getframerate()==16000 and wav.getnchannels()==1

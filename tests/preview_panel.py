@@ -42,6 +42,8 @@ class Handler(server.Handler):
         return super().dispatch(write)
 
     def action(self, route, data):
+        if route == "/weather-check":
+            return {"report": settings.load()["weather_city"] + "今天多云。"}
         if route == "/model-check":
             return {"matched": True}
         if route in ("/ping", "/agent-check"):

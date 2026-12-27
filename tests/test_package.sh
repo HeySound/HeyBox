@@ -13,6 +13,8 @@ cp app/models/kws/tokens.txt "$TRIM_APPDEST/models/kws/"
 test -s app/vendor/pypinyin-*.dist-info/licenses/LICENSE.txt
 test -s "$TRIM_APPDEST/heybox/hermes-satellite-LICENSE.txt"
 test -s "$TRIM_APPDEST/heybox/LICENSE.ios27.txt"
+test -s "$TRIM_APPDEST/heybox/cities.txt"
+test -s "$TRIM_APPDEST/heybox/commands.txt"
 python3 -c 'import json; cfg=json.load(open("app/ui/config"))[".url"]["heybox.main"]; assert cfg["feature"]["app"]["navigationStyle"] == "default" and not cfg["allUsers"]'
 cleanup() {
     ./cmd/main stop || :
@@ -29,6 +31,8 @@ grep -q '<title>HeyBox' "$work/page"
 grep -q "HeyBox $(sed -n 's/^version=//p' manifest)" "$work/page"
 grep -q '基础模式' "$work/page"
 grep -q 'AI 模式' "$work/page"
+grep -q '天气预报' "$work/page"
+request "$url/settings" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["settings"]["weather_city"] and "广州" in d["cities"]'
 request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["dialog"] == "off" and cfg["local_asr"] and cfg["local_tts"]'
 request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null

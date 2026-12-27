@@ -72,6 +72,24 @@ class PanelTest(unittest.TestCase):
         self.assertFalse(self.request("/state")["running"])
         self.spawn.assert_not_called()
 
+    def test_weather_requires_saved_city_and_admin(self):
+        with patch.object(server.weather, "Weather") as weather:
+            self.assertIn("广州", self.request("/settings")["cities"])
+            self.request("/weather-check", 400, {"weather_city": "广州"})
+            self.request("/save", 400, {"weather_city": "invalid"})
+            cfg = self.request("/save", payload={"weather_city": "广州市"})
+            self.assertEqual(cfg["settings"]["weather_city"], "广州")
+            self.request("/weather-check", 403, {}, auth=())
+            self.request("/weather-check", 403, {}, headers=())
+            weather.assert_not_called()
+            weather.return_value.report.return_value = "广州今天晴。"
+            result = self.request("/weather-check", payload={"weather_city": "上海"})
+            self.assertEqual(result, {"report": "广州今天晴。"})
+            weather.assert_called_once_with("广州", "")
+            self.request("/save", payload={"weather_city": ""})
+            self.request("/weather-check", 400, {})
+        self.spawn.assert_not_called()
+
     def test_model_check_requires_saved_model_and_admin(self):
         with patch.object(settings.Endpoint, "list_models") as lookup:
             self.request("/model-check", 400, {})
