@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from . import network, weather
 from .agent import OpenClaw
+from .builtin_music import BuiltinMusic
 from .models import Endpoint, Models
 from .music import Music
 from .wakewords import LEGACY, PRESETS, compile_words
@@ -23,6 +24,7 @@ DEFAULTS = {
     "agent_model": "openclaw/heybox", "agent_key": "",
     "tts_url": "http://127.0.0.1:8091/v1", "tts_model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "tts_key": "", "voice": "vivian",
+    "music_mode": "builtin",
     "music_url": "http://127.0.0.1:14040", "music_username": "", "music_password": "",
 }
 SECRETS = {"asr_key", "chat_key", "tts_key", "music_password", "agent_key"}
@@ -54,6 +56,12 @@ def models(config):
 
 
 def music(config):
+    if config["music_mode"] == "builtin":
+        return BuiltinMusic()
+    return external_music(config)
+
+
+def external_music(config):
     return Music(config["music_url"], config["music_username"], config["music_password"],
                  network=config["network"])
 
@@ -74,6 +82,11 @@ def merge(old, changes):
         if isinstance(value, str) and (len(value) > 2048 or not value.isprintable()):
             raise ValueError("请检查配置长度及特殊字符")
     cfg = {**old, **changes}
+    # A saved 1.0 library or an older panel submitting its login always meant OpenSubsonic.
+    if "music_mode" not in changes and changes.get("music_username"):
+        cfg["music_mode"] = "external"
+    if cfg["music_mode"] not in ("builtin", "external"):
+        raise ValueError("请选择音乐接入方式")
     if cfg["weather_city"]:
         city = cfg["weather_city"].strip().removesuffix("市")
         if city not in weather.CITIES:
@@ -94,7 +107,7 @@ def merge(old, changes):
     agent(cfg)
     models(cfg)
     if cfg["music_password"] or cfg["music_username"]:
-        music(cfg)
+        external_music(cfg)
     else:
         Music(cfg["music_url"], "validate", "validate")
     return cfg
@@ -127,6 +140,9 @@ def save(config, *, candidate=False):
         try:
             # A cleared weather setting should still be readable by the 0.5.1 package.
             stored = dict(config)
+            # Retain compatibility with 1.0 whenever the choice can be inferred.
+            if stored.get("music_mode") == ("external" if stored.get("music_username") else "builtin"):
+                stored.pop("music_mode", None)
             # Default v1 choices need no new keys in 0.6 settings.
             for key in ("duplex", "aec", "stream_asr", "stream_chat", "stream_tts"):
                 if stored.get(key) == DEFAULTS[key]:

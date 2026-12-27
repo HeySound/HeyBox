@@ -15,7 +15,7 @@ case "${TTS_ARCHIVE:-}" in
     *) export TTS_ARCHIVE="$PWD/$TTS_ARCHIVE" ;;
 esac
 cd "$(dirname "$0")/.."
-for tool in python3 uv fnpack; do
+for tool in python3 uv fnpack go; do
     command -v "$tool" >/dev/null || { echo "缺少 $tool" >&2; exit 1; }
 done
 if [ -L dist ] || [ -L dist/package ]; then
@@ -29,6 +29,7 @@ pkg="$stage/package"
 app="$pkg/app"
 vendor="$app/vendor"
 mkdir -p "$app"
+python3 -I -B scripts/build_music.py "$app"
 python3 -I -B scripts/prepare_model.py --output "$app/models"
 UV_COMPILE_BYTECODE=0 uv pip install --target "$vendor" --python-version 3.12 \
     --python-platform x86_64-manylinux_2_28 --only-binary :all: --require-hashes \

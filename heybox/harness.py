@@ -64,7 +64,8 @@ class SpeakerHarness:
         self.mode = config["dialog"]
         self.agent = settings.agent(config)
         self.models = models
-        self.music = settings.music(config) if config["music_username"] else None
+        configured = config["music_mode"] == "builtin" or config["music_username"]
+        self.music = settings.music(config) if configured else None
         self.player = player
         self.status = status
         self.tracks = []
@@ -158,7 +159,8 @@ class SpeakerHarness:
             if self.weather.default_city:
                 self.status("正在查询天气")
             return self.weather.report(*forecast)
-        answer = skills.answer(phrase, player=self.player, mode=self.mode, music_ready=self.music is not None,
+        answer = skills.answer(phrase, player=self.player, mode=self.mode,
+                               music_ready=self.music is not None and self.music.configured(),
                                pending=self.pending is not None)
         if answer is not None:
             return answer

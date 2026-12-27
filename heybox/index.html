@@ -202,7 +202,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.0.3</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.0</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -302,13 +302,51 @@
   <dialog id="musicSheet" aria-labelledby="musicSheetTitle">
     <div class="dialog-top"><h2 id="musicSheetTitle">飞牛音乐</h2><button class="round dismiss" type="button" aria-label="关闭飞牛音乐"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
     <div class="editor">
-      <p>请单独安装并启动「音桥」。fnMusic 音源扩展不提供此接口。在音桥内绑定飞牛音乐账号并开启 OpenSubsonic，再填入播放器地址和同一账号。地址末尾不要加 /rest。</p>
+      <label>连接方式
+        <select name="music_mode">
+          <option value="builtin">内置音桥 · 本机飞牛音乐</option>
+          <option value="external">独立音桥 · OpenSubsonic</option>
+        </select>
+      </label>
+      <div class="provider" id="builtinMusic">
+        <div class="music-account">
+          <div class="music-status"><h3>本机音乐账号</h3><span id="musicStatus" role="status">正在查询</span></div>
+          <p>无需另装音桥。NAS 仅加密保存音乐会话，过期后请重新绑定。</p>
+          <p id="musicLock">绑定、换绑或解绑前，请先关闭麦克风。</p>
+          <div class="music-buttons">
+            <button type="button" id="retryMusic" class="secondary" hidden>重新查询</button>
+            <button type="button" id="bindMusic" class="primary" aria-haspopup="dialog" disabled>绑定账号</button>
+            <button type="button" id="unbindMusic" class="discard" aria-controls="unbindPrompt" aria-expanded="false" hidden>解除绑定</button>
+          </div>
+          <div id="unbindPrompt" hidden>
+            <p>确认删除本机保存的音乐会话？解除后需重新绑定才能使用内置音桥。</p>
+            <div class="music-buttons">
+              <button type="button" id="keepMusic" class="secondary">保留绑定</button>
+              <button type="button" id="confirmUnbind" class="discard">确认解绑</button>
+            </div>
+          </div>
+        </div>
+        <a class="music-source" href="/app/heybox/music-source" download>内置音桥源码与许可</a>
+      </div>
+      <div class="provider" id="externalMusic" hidden>
+        <p>请在独立音桥内绑定飞牛音乐账号并开启 OpenSubsonic。填写播放器地址和同一账号，地址末尾不要加 /rest。</p>
         <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
         <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
         <div id="musicSecret"></div>
-        <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。未配置时仍可语音问答。</p>
-        <button type="button" id="ping" class="secondary">测试已保存的连接</button>
-</div>
+        <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。</p>
+      </div>
+      <div class="music-tests">
+        <h3>连接与曲库</h3>
+        <p id="musicTestHint">检查曲库会读取并解码一小段音乐，不会出声。</p>
+        <div class="music-buttons">
+          <button type="button" id="ping" class="secondary">测试已保存的连接</button>
+          <button type="button" id="musicCheck" class="secondary">检查曲库与解码</button>
+        </div>
+        <p>关麦后可用不超过 10% 的音量试听，音箱会出声。试听选择不改变日常输出。</p>
+        <label>试听音箱<select id="previewSpeaker"></select></label>
+        <button type="button" id="musicPreview" class="secondary">有声试听 3 秒</button>
+      </div>
+    </div>
     <div class="dialog-actions">
       <p class="feedback" role="status"></p>
       <button type="button" class="discard dismiss">取消</button>
@@ -317,6 +355,36 @@
   </dialog>
 </form>
 </main>
+<dialog id="musicBinding" aria-labelledby="bindingTitle">
+  <div class="dialog-top">
+    <h2 id="bindingTitle">绑定本机音乐账号</h2>
+    <button class="round dismiss" type="button" aria-label="关闭账号绑定"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button>
+  </div>
+  <div class="editor">
+    <div class="music-port">
+      <label>HTTPS 管理端口<input id="musicPort" inputmode="numeric" maxlength="5" value="5667" autocomplete="off" aria-describedby="musicPortHelp"></label>
+      <button type="button" id="musicCertificate" class="secondary">读取指纹</button>
+    </div>
+    <p id="musicPortHelp">仅连接本机。若修改过飞牛的 HTTPS 管理端口，请填写实际端口。</p>
+    <div id="musicProof" hidden>
+      <h3>证书公钥指纹 · SPKI SHA-256</h3>
+      <code id="musicFingerprint" dir="ltr"></code>
+      <p>请与可信来源提供的本机公钥指纹逐位比对。无法确认时请取消。</p>
+      <label class="check">已核对，指纹一致<input id="musicVerified" type="checkbox" autocomplete="off"></label>
+    </div>
+    <fieldset class="provider" id="musicLogin" hidden disabled>
+      <label>飞牛账号<input id="musicAccount" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048" required></label>
+      <label>账号密码<input id="musicPassword" type="password" autocomplete="off" maxlength="2048" required></label>
+      <label>设备访问码（选填）<input id="musicAccess" type="password" autocomplete="off" maxlength="1024" placeholder="启用访问码时填写"></label>
+      <p>账号、密码和访问码仅用于本次登录。绑定立即生效，会替换原有的音乐会话。</p>
+    </fieldset>
+  </div>
+  <div class="dialog-actions">
+    <p class="feedback" role="status"></p>
+    <button type="button" class="discard dismiss">取消</button>
+    <button type="button" class="primary" id="musicBind" disabled>确认绑定</button>
+  </div>
+</dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
   <div class="dialog-top"><h2 id="guideTitle">语音指南</h2><button class="round dismiss" type="button" aria-label="关闭语音指南"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span><div><h3>先唤醒小飞</h3><p id="examples"></p></div></div>

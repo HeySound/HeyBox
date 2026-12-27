@@ -8,6 +8,7 @@ import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qsl
 
@@ -53,6 +54,21 @@ class MusicTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.music = Music(f"http://127.0.0.1:{server.server_port}/bridge/", "测试", "test-only")
         self.track = Track("id/A&9", "测试曲", "虚拟乐团")
+
+    def test_legacy_panel_silent_check_in_real_child(self):
+        from heybox import audio, server, settings
+        old = dict(music_url=f"http://127.0.0.1:{self.server.server_port}/bridge",
+                   music_username="fixture", music_password="test-only")
+        row = vars(self.track)
+        self.server.replies.extend([reply(), reply(randomSongs={"song": [row]}), songs(row),
+                                    (200, "audio/wav", audio.wav(bytes(4*16000*2)))])
+        with TemporaryDirectory() as root, patch.dict(os.environ, TRIM_PKGETC=root):
+            settings.path().write_text(json.dumps(old))
+            self.assertEqual(server.Worker().music_action("check", {}),
+                             dict(found=True, searched=True, decoded=True, seconds=3, played=False))
+            self.assertEqual(json.loads(settings.path().read_text()), old)
+        self.assertEqual([call[0] for call in self.server.calls],
+                         [f"/bridge/rest/{m}.view" for m in ("ping", "getRandomSongs", "search3", "stream")])
 
     def test_collections_use_read_only_endpoints_and_exact_list_name(self):
         row = vars(self.track)

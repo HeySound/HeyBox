@@ -71,6 +71,45 @@ class PanelTest(unittest.TestCase):
                 self.assertNotIn(b"private-marker", body)
                 return json.loads(body) if response.headers.get_content_type() == "application/json" else body
 
+    def test_music_actions_are_admin_only_and_separate_from_settings(self):
+        self.request("/music-status", 403, {}, auth=())
+        self.request("/music-source", 403, auth=())
+        self.request("/music-bind", 403, {}, headers=(JSON, MARKER, ("Sec-Fetch-Site", "cross-site")))
+        with patch.object(server.builtin_music, "_call", return_value=b'{"bound":true}') as call:
+            args = dict(port="443", spki="a"*64, username="test", password="private-marker",
+                        accessCode="private-marker")
+            self.assertEqual(self.request("/music-bind", payload=args), {"bound": True})
+            call.assert_called_once_with("bind", args)
+            self.assertFalse(settings.path().exists())
+            self.request("/music-unbind", 400, {"id": "other"})
+            self.request("/music-check", 400, {"play": 1})
+            self.request("/music-check", 400, {"speaker": "temporary"})
+            self.request("/music-check", 400, {"play": True})
+            self.worker.probe = self.spawn.return_value
+            try:
+                self.request("/music-unbind", 400, {})
+                self.request("/music-bind", 400, args)
+                self.request("/music-check", 400, {"play": True, "speaker": "temporary"})
+            finally:
+                self.worker.probe = None
+            call.assert_called_once()
+
+    def test_music_preview_is_ephemeral_and_silent_by_default(self):
+        result = dict(found=True, searched=True, decoded=True, seconds=3, played=False)
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(result).encode()
+        self.assertEqual(self.request("/music-check", payload={}), result)
+        self.assertNotIn("--preview", self.devices.call_args.args[0])
+        result["played"] = True
+        self.devices.return_value.stdout = json.dumps(result).encode()
+        self.request("/music-check", 400, {})
+        self.assertEqual(self.request("/music-check", payload={"play": True, "speaker": "USB"}), result)
+        self.assertIn("--preview", self.devices.call_args.args[0])
+        self.assertEqual(self.devices.call_args.kwargs["input"], b"USB")
+        self.assertFalse(settings.path().exists())
+        self.devices.return_value.stdout = b'{"song":"private-marker"}'
+        self.request("/music-check", 400, {})
+
     def test_basic_is_default_and_preserves_service_settings(self):
         self.assertEqual(self.request("/settings")["settings"]["dialog"], "off")
         self.request("/save", payload={"dialog": "model", "chat_key": CREDS["chat_key"]})
@@ -358,7 +397,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.request("/settings"), data)
         self.assertEqual(stat.S_IMODE(settings.path().stat().st_mode), 0o600)
         self.request("/save", payload={"volume": 22, "wake": [settings.WORDS[-1]]})
-        self.assertEqual(settings.load(), {**settings.DEFAULTS, **CREDS, "music_username": "user",
+        self.assertEqual(settings.load(), {**settings.DEFAULTS, **CREDS, "music_mode": "external", "music_username": "user",
                                            "volume": 22, "wake": [settings.WORDS[-1]]})
         data = self.request("/save", payload={"chat_url": "https://example.org/v1", "asr_key": ""})
         self.assertEqual(set(data["saved"]), {"tts_key", "music_password", "agent_key"})

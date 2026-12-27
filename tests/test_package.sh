@@ -6,7 +6,9 @@ cd "$(dirname "$0")/../dist/package"
 export TRIM_PKGETC="$work/etc" TRIM_PKGTMP="$work/tmp" TRIM_PKGVAR="$work/var"
 export TRIM_APPDEST="$work/app" TRIM_TEMP_LOGFILE="$work/err"
 mkdir "$TRIM_APPDEST" "$TRIM_PKGETC" "$TRIM_PKGTMP" "$TRIM_PKGVAR"
-cp -R app/heybox app/lifecycle.py "$TRIM_APPDEST/"
+cp -R app/heybox app/lifecycle.py app/notices "$TRIM_APPDEST/"
+test -x app/bin/heybox-music
+python3 -c 'import zipfile; z=zipfile.ZipFile("app/notices/heybox-music-source.zip"); assert z.testzip() is None and {"bridge/LICENSE", "bridge/go.mod", "bridge/cmd/heybox-music/main.go", "scripts/build_music.py"} <= set(z.namelist())'
 mkdir -p "$TRIM_APPDEST/vendor" "$TRIM_APPDEST/models/kws"
 cp -R app/vendor/pypinyin "$TRIM_APPDEST/vendor/"
 cp app/models/kws/tokens.txt "$TRIM_APPDEST/models/kws/"
@@ -42,6 +44,8 @@ request "$url/settings" | python3 -c 'import json,sys; d=json.load(sys.stdin); a
 request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["dialog"] == "off" and cfg["local_asr"] and cfg["local_tts"]'
 request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null
+request "$url/music-source" | cmp - app/notices/heybox-music-source.zip
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["music_mode"]=="builtin"'
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
 request "$url/network" | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'

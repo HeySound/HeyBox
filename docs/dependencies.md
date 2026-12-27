@@ -6,7 +6,7 @@
 
 已有[完整工程](local-build.md)时可直接本机打包。若从源码重建，按下文准备工具和依赖。
 
-在仓库根目录使用 Python 3.12、[uv](https://docs.astral.sh/uv/) 和[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)。当前构建环境使用 uv 0.11.32、fnpack 1.3.4。后者可用 `fnpack --help` 查看版本。
+在仓库根目录使用 Python 3.12、Go 1.23 或更新版本、[uv](https://docs.astral.sh/uv/) 和[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)。本次重建使用 Go 1.27.5、uv 0.11.32、fnpack 1.3.4。后者可用 `fnpack --help` 查看版本。
 
 ```sh
 # 可选，直接运行源码时在 models/ 准备三种语音模型
@@ -18,6 +18,8 @@ python3 scripts/prepare_model.py
 # 已有全部或部分压缩包时，可为对应模型设置环境变量
 KWS_ARCHIVE=/path/to/kws.tar.bz2 ASR_ARCHIVE=/path/to/asr.tar.bz2 TTS_ARCHIVE=/path/to/tts.tar.bz2 ./scripts/build.sh
 ```
+
+1.1.0 起随包提供独立的 `app/bin/heybox-music`，源自[音桥](https://github.com/qianlipp/fn-music-bridge)的只读子集，沿用 AGPL-3.0。详见[变更、原始来源和构建说明](../bridge/README.md)。仅使用 Go 标准库，关闭 CGO 和网络模块下载。应用内「飞牛音乐 → 内置音桥源码与许可」提供 `app/notices/heybox-music-source.zip`，含对应版本源代码、构建脚本、上游声明及 Go 许可。发布工程检查会在临时目录重新构建，逐字节核对二进制和源码包。打包完成后可在不安装 Go 的 NAS 上运行。
 
 脚本从零准备暂存目录，用 uv 校验哈希并选用 CPython 3.12、`x86_64-manylinux_2_28` 对应的二进制轮子。轮子装在包内 `app/vendor/`，不会修改当前 Python 环境。去掉 uv 生成的本机命令行入口及对应 RECORD 行，保留元数据、许可证和库文件。检查动态库 ELF 架构后，执行 `fnpack build --nosign`。构建完成更新 `dist/package/` 和 `dist/heybox-<版本>-x86-dev.fpk`，这两处仅放生成物。已锁定依赖和模型来源，打包时间等元数据可能影响整包哈希。
 
@@ -78,7 +80,7 @@ python3.12 scripts/prepare_notice_sources.py --output ../heybox-sources --verify
 
 ## 外部依赖与发布检查
 
-- 飞牛 Python 3.12 运行时、声卡与设备权限、[音桥](https://github.com/qianlipp/fn-music-bridge)及飞牛音乐由 NAS 单独提供。对话端点和可选的外部语音端点单独部署或配置，推理框架、模型权重及云服务的许可和数据处理条款各自核对。打包过程不连接这些服务。
+- 飞牛 Python 3.12 运行时、声卡与设备权限及飞牛音乐由 NAS 单独提供。使用独立 OpenSubsonic 模式时才需要另装音桥。对话端点和可选的外部语音端点单独部署或配置，推理框架、模型权重及云服务的许可和数据处理条款各自核对。打包过程不连接这些服务。
 - 在目标 fnOS 上验证动态加载、麦克风与扬声器、安装升级和停启。如需提交飞牛应用中心，另行完成[开发者签名](https://developer.fnnas.com/docs/quick-started/app-signing/)，调试包不能直接上架。
 
 ## 可选天气服务与城市数据

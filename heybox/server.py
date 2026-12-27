@@ -12,7 +12,7 @@ import sys
 import threading
 from time import monotonic
 
-from . import network, settings, weather
+from . import builtin_music, network, settings, weather
 from .models import ModelError
 from .music import MusicError
 from .wakewords import WakeWordError
@@ -58,6 +58,53 @@ class Worker:
     def public(self):
         with self.lock:
             return {**settings.public(settings.load()), "revision": self.revision}
+
+    def music_action(self, operation, payload):
+        if operation in ("status", "certificate"):
+            return builtin_music.manage(operation, payload)
+        # Do not queue a preview behind a configuration change or another preview.
+        if not self.edit.acquire(blocking=False):
+            raise PanelError("正在应用设置或检查音乐，请稍后再试")
+        try:
+            if operation in ("bind", "unbind"):
+                if self.status()["running"]:
+                    raise PanelError("请先关闭麦克风并结束自检，再更改音乐绑定")
+                return builtin_music.manage(operation, payload)
+            if operation != "check" or not isinstance(payload, dict) or payload.keys() - {"play", "speaker"}:
+                raise PanelError("音乐请求参数无效")
+            play = payload.get("play", False)
+            if type(play) is not bool or ("speaker" in payload and not play):
+                raise PanelError("试听参数无效")
+            cmd = [sys.executable, "-m", "heybox.music_check"]
+            speaker = ""
+            if play:
+                if self.status()["running"]:
+                    raise PanelError("请先关闭麦克风并结束自检，再试听")
+                speaker = payload.get("speaker", settings.load()["speaker"])
+                if not isinstance(speaker, str) or not speaker or len(speaker) > 512 or not speaker.isprintable():
+                    raise PanelError("请先选择试听音箱")
+                cmd.append("--preview")
+            try:
+                child = subprocess.run(cmd, input=speaker.encode(), stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, timeout=65)
+            except subprocess.TimeoutExpired:
+                raise PanelError("曲库检查超时，请稍后再试") from None
+            if not child.returncode:
+                try:
+                    result = json.loads(child.stdout)
+                    flags = {"found", "searched", "decoded", "played"}
+                    if isinstance(result, dict) and result.keys() == {"error"} and isinstance(result["error"], str):
+                        raise PanelError(result["error"])
+                    if (isinstance(result, dict) and result.keys() == flags | {"seconds"}
+                            and all(type(result[k]) is bool for k in flags)
+                            and type(result["seconds"]) in (float, int) and 0 <= result["seconds"] <= 3
+                            and (play or not result["played"])):
+                        return result
+                except (ValueError, TypeError, RecursionError):
+                    pass
+            raise PanelError("曲库检查未完成，请检查音乐服务和解码环境")
+        finally:
+            self.edit.release()
 
     def test_chat(self, payload):
         """Use a fresh client for two fixed prompts. Do not disturb the audio worker."""
@@ -299,7 +346,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send(self, value, code=200, mime="application/json"):
         data = value if isinstance(value, bytes) else json.dumps(value).encode()
         self.send_response(code)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        if mime == "application/zip":
+            self.send_header("Content-Disposition", 'attachment; filename="heybox-music-source.zip"')
+            self.send_header("Content-Type", mime)
+        else:
+            self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -339,6 +390,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if route in ASSETS:
                 filename, mime = ASSETS[route]
                 return self.send((ROOT / filename).read_bytes(), mime=mime)
+            if route == "/music-source":
+                return self.send((ROOT.parent / "notices/heybox-music-source.zip").read_bytes(),
+                                 mime="application/zip")
             if route == "/state":
                 return self.send(self.server.worker.status())
             if route == "/settings":
@@ -357,6 +411,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def action(self, route, payload):
         worker = self.server.worker
+        if route in ("/music-status", "/music-certificate", "/music-bind", "/music-unbind", "/music-check"):
+            return worker.music_action(route.removeprefix("/music-"), payload)
         if route == "/weather-check":
             cfg = settings.load()
             if not cfg["weather_city"]:

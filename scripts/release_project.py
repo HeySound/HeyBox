@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import tarfile
 import tempfile
+import subprocess
+import sys
 
 
 # Paths relative to the fnpack project. Do not publish arbitrary workspace files.
@@ -18,9 +20,9 @@ FILES = {
     """),
     "app/heybox": ("heybox", """
         LICENSE.ios27.txt __init__.py __main__.py agent.py app.css app.js assistant.py
-        audio.py cities.txt commands.txt devices.py duplex.py echo.py harness.py
+        audio.py builtin_music.py cities.txt commands.txt devices.py duplex.py echo.py harness.py
         hermes-satellite-LICENSE.txt index.html keywords.txt local.py models.py music.py
-        network.py online_asr.py probe.py server.py settings.py skills.py speech_text.py
+        music_check.py network.py online_asr.py probe.py server.py settings.py skills.py speech_text.py
         stream_remote.py timers.py volume.py wakewords.py weather.py
     """),
     "app/notices": ("docs/notices", """
@@ -66,6 +68,13 @@ def files(folder: Path):
             raise ValueError("工程包含特殊文件")
 
 
+def music_digests(root):
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([sys.executable, "-I", "-B", str(root / "scripts/build_music.py"), tmp], check=True)
+        return {"app/" + name: hashlib.sha256((Path(tmp) / name).read_bytes()).hexdigest()
+                for name in ("bin/heybox-music", "notices/heybox-music-source.zip")}
+
+
 def inventory(root: Path):
     package = root / "dist/package"
     sources = {"app/DEPENDENCIES.md": root / "docs/dependencies.md"}
@@ -78,14 +87,18 @@ def inventory(root: Path):
         raise ValueError("构建说明为空或疑似含个人信息或凭据")
     members = {"README.md": (readme, hashlib.sha256(data).hexdigest())}
     trees = {key: hashlib.sha256() for key in PINS}
+    generated = music_digests(root)
     for name in sorted(f.relative_to(package).as_posix() for f in files(package)):
         key = "/".join(name.split("/")[:2])
-        if key not in trees and name not in sources:
+        if key not in trees and name not in sources and name not in generated:
             raise ValueError(f"不在发布清单中 {name}")
         path = package / name
         data = checked(path, root)
         digest = hashlib.sha256(data).hexdigest()
-        if key in trees:
+        if name in generated:
+            if digest != generated.pop(name):
+                raise ValueError(f"音桥与当前源码或构建环境不一致 {name}")
+        elif key in trees:
             trees[key].update(f"{digest}  {name}\n".encode())
         else:
             if data != checked(sources.pop(name), root):
@@ -93,6 +106,8 @@ def inventory(root: Path):
             if PRIVATE.search(data):
                 raise ValueError(f"疑似含个人信息或凭据 {name}")
         members[f"heybox/{name}"] = path, digest
+    if generated:
+        raise ValueError(f"工程缺少文件 {min(generated)}")
     if sources:
         raise ValueError(f"工程缺少文件 {min(sources)}")
     for key, tree in trees.items():
@@ -127,7 +142,7 @@ def write_project(stream, root, title, members):
                 if hashlib.sha256(data).hexdigest() != sha:
                     raise ValueError(f"生成期间文件发生变化 {name}")
             info = tarfile.TarInfo(f"{title}/{name}")
-            info.mode = 0o755 if name.startswith("heybox/cmd/") else 0o644
+            info.mode = 0o755 if name.startswith(("heybox/cmd/", "heybox/app/bin/")) else 0o644
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
 
@@ -151,5 +166,5 @@ if __name__ == "__main__":
     try:
         path = release(Path(__file__).resolve().parents[1])
         print(f"dist/{path.name}")
-    except (OSError, ValueError, tarfile.TarError) as exc:
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"发布工程生成失败 {exc}") from exc

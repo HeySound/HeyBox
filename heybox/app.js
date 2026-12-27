@@ -11,6 +11,8 @@ const hero = document.querySelector(".hero");
 const editors = Array.from(form.querySelectorAll("dialog"));
 const inputs = () => Array.from(form.querySelectorAll("input, select"));
 const modal = () => editors.find(sheet => sheet.open);
+const binding = $("musicBinding");  // One-shot login outside the settings form and its snapshots.
+let musicBound = null, musicStatusRequest = 0, certificate = null;
 const powers = [$("toggle"), $("mobileToggle")];
 let generation = 0, clearNotice;
 const removed = new Set();
@@ -161,14 +163,16 @@ async function api(route, data) {
     method:"POST", headers:{"Content-Type":"application/json","X-HeyBox":"1"}, body:JSON.stringify(data)
   };
   const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 :
-    route === "audio-check" ? 103000 : 15000;
+    route === "audio-check" ? 103000 : route === "music-check" ? 70000 :
+    route === "music-bind" ? 45000 : 15000;
+  if (route === "music-bind") options.redirect = "error";
   const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(timeout)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "操作失败");
   return result;
 }
 function note(message = "", error = false) {
-  const target = modal()?.querySelector(".feedback") || $("notice");
+  const target = (binding.open ? binding : modal())?.querySelector(".feedback") || $("notice");
   target.textContent = message;
   target.hidden = !message;
   target.classList.toggle("error", error);
@@ -192,12 +196,15 @@ function wakeList() {
 }
 function readForm() {
   const data = {wake:wakeList()};
+  const builtin = field("music_mode").value === "builtin";
   for (const key of Object.keys(saved.settings)) {
     if (key === "wake") continue;
+    if (builtin && (key === "music_url" || key === "music_username")) continue;
     const el = field(key);
     data[key] = el.type === "checkbox" ? el.checked : el.type === "range" ? +el.value : el.value.trim();
   }
   for (const key of secretKeys) {
+    if (builtin && key === "music_password") continue;
     if (field(key).value || removed.has(key)) data[key] = field(key).value;
   }
   return data;
@@ -216,7 +223,7 @@ function controls() {
     sheet.querySelector(".commit").disabled = busy || !dirty || conflict;
   }
   const disabled = !ready || dirty || busy || conflict;
-  $("ping").disabled = disabled || !saved?.settings.music_username;
+  musicControls(disabled);
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
   $("probe").disabled = $("modelCheck").disabled = $("dialogueTest").disabled = disabled;
   $("audioCheck").disabled = disabled || running;
@@ -252,7 +259,9 @@ function summaries() {
     (c.local_tts ? "本地合成" : "外部合成"));
   describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
     c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
-  describe("musicSheet", c.music_username ? "已配置音桥 · OpenSubsonic" : "设置音桥连接", !c.music_username);
+  describe("musicSheet", c.music_mode === "builtin" ?
+    "内置音桥 · " + (musicBound === null ? "本机曲库" : musicBound ? "已绑定" : "未绑定") :
+    c.music_username ? "独立音桥 · OpenSubsonic" : "独立音桥 · 未配置");
   describe("weatherSheet", c.weather_city || "未开启");
   for (const key of ["mic","speaker","network"]) {
     const select = field(key);
@@ -383,6 +392,14 @@ function openSheet(sheet) {
   };
   sheet.showModal();
   sheet.querySelector(".editor").scrollTop = 0;
+  if (sheet === $("musicSheet")) {
+    confirmRemoval(false);
+    const output = $("previewSpeaker");
+    output.replaceChildren(new Option("请选择音箱", ""));
+    for (const name of available.speaker) output.add(new Option(name, name));
+    output.value = saved.settings.speaker || "";
+    if (field("music_mode").value === "builtin") refreshMusicStatus();
+  }
   note(dirty ? "应用时也会保存主页上尚未应用的更改。" : "");
   controls();
 }
@@ -463,7 +480,152 @@ for (const toggle of powers) {
     paint();
   });
 }
+function musicControls(disabled) {
+  const builtin = field("music_mode").value === "builtin";
+  $("builtinMusic").hidden = !builtin;
+  $("externalMusic").hidden = builtin;
+  const locked = !ready || busy || running || conflict || current?.state === "连接中断";
+  $("musicLock").textContent = running ? "请先在主页关闭麦克风，再绑定或解绑。" :
+    "绑定、换绑或解绑前，请先关闭麦克风。";
+  $("bindMusic").textContent = musicBound ? "重新绑定" : "绑定账号";
+  $("bindMusic").disabled = locked || musicBound === null;
+  $("unbindMusic").hidden = !musicBound;
+  $("unbindMusic").disabled = $("confirmUnbind").disabled = locked;
+  const unavailable = disabled || (builtin ? !musicBound : !saved?.settings.music_username);
+  $("ping").disabled = $("musicCheck").disabled = unavailable;
+  $("musicPreview").disabled = unavailable || locked || !$("previewSpeaker").value;
+  $("previewSpeaker").disabled = locked;
+  $("musicTestHint").textContent = dirty ? "先应用更改，再打开本页测试已保存的连接。" :
+    "检查曲库会读取并解码一小段音乐，不会出声。";
+  $("musicSheet").querySelector(".discard.dismiss").textContent = dirty ? "取消" : "关闭";
+  $("musicSheet").querySelector(".commit").hidden = !dirty;
+  if (!binding.open) return;
+  const verified = certificate?.port === $("musicPort").value && $("musicVerified").checked;
+  for (const el of binding.querySelectorAll("input,button")) el.disabled = busy;
+  $("musicCertificate").disabled = locked;
+  $("musicBind").disabled = locked || !verified || !$("musicAccount").value.trim() || !$("musicPassword").value;
+  if (running) note("请先关闭麦克风，再绑定账号。", true);
+}
+
+function showBindingStatus(result) {
+  if (typeof result?.bound !== "boolean") throw new Error("未能确认音乐账号状态");
+  musicBound = result.bound;
+  $("musicStatus").textContent = musicBound ? "已绑定" : "未绑定";
+  $("musicStatus").classList.toggle("bound", musicBound);
+  summaries();
+}
+async function refreshMusicStatus() {
+  const request = ++musicStatusRequest;
+  musicBound = null;
+  $("musicStatus").classList.remove("bound");
+  $("musicStatus").textContent = "正在查询";
+  $("retryMusic").hidden = true;
+  controls();
+  try {
+    const result = await api("music-status", {});
+    if (request === musicStatusRequest) showBindingStatus(result);
+  } catch {
+    if (request !== musicStatusRequest) return;
+    $("musicStatus").textContent = "查询失败";
+    $("retryMusic").hidden = false;
+  } finally {
+    controls();
+  }
+}
+field("music_mode").onchange = () => {
+  confirmRemoval(false);
+  if (field("music_mode").value === "builtin") refreshMusicStatus();
+};
+$("retryMusic").onclick = refreshMusicStatus;
+
+function clearLogin() {
+  for (const id of ["musicAccount","musicPassword","musicAccess"]) $(id).value = "";
+}
+function resetCertificate() {
+  certificate = null;
+  $("musicBind").disabled = $("musicLogin").disabled = true;
+  $("musicProof").hidden = $("musicLogin").hidden = true;
+  $("musicFingerprint").textContent = "";
+  $("musicVerified").checked = false;
+  clearLogin();
+}
+function closeBinding() {
+  resetCertificate();
+  binding.close();
+}
+$("bindMusic").onclick = () => {
+  confirmRemoval(false);
+  resetCertificate();
+  $("musicPort").value = $("musicPort").defaultValue;
+  binding.showModal();
+  binding.querySelector(".editor").scrollTop = 0;
+  note();
+  controls();
+};
+binding.oncancel = e => { e.preventDefault(); if (!busy) closeBinding(); };
+for (const btn of binding.querySelectorAll(".dismiss")) btn.onclick = closeBinding;
+window.addEventListener("pagehide", resetCertificate);
+$("musicPort").oninput = () => { resetCertificate(); note(); };
+binding.oninput = controls;
+$("musicCertificate").onclick = () => task(async () => {
+  resetCertificate();
+  const port = $("musicPort").value;
+  if (!/^[1-9]\d{0,4}$/.test(port) || +port > 65535) return note("请输入 1 到 65535 的端口号。", true);
+  note("正在读取本机证书…");
+  const {spki} = await api("music-certificate", {port});
+  if (port !== $("musicPort").value || !binding.open) return;
+  if (typeof spki !== "string" || !/^[a-f0-9]{64}$/.test(spki)) throw new Error("证书指纹格式不正确");
+  certificate = {port, spki};
+  $("musicFingerprint").textContent = spki;
+  $("musicProof").hidden = false;
+  note();
+});
+$("musicVerified").onchange = () => {
+  $("musicLogin").hidden = $("musicLogin").disabled = !certificate || !$("musicVerified").checked;
+  if ($("musicLogin").hidden) clearLogin();
+  controls();
+  if (!$("musicLogin").hidden) $("musicAccount").focus();
+};
+$("musicBind").onclick = () => {
+  if ($("musicBind").disabled || certificate?.port !== $("musicPort").value || !$("musicVerified").checked) return;
+  task(async () => {
+    note("正在验证账号…");
+    const request = api("music-bind", {...certificate, username:$("musicAccount").value.trim(),
+      password:$("musicPassword").value, accessCode:$("musicAccess").value});
+    clearLogin();
+    showBindingStatus(await request);
+    if (!musicBound) return note("绑定未完成，请核对账号和访问码。", true);
+    closeBinding();
+    note(saved.settings.music_mode === "builtin" ? "已绑定本机音乐账号。可检查曲库与解码。" :
+      "账号已绑定。请点「应用更改」启用内置音桥。");
+  });
+};
+function confirmRemoval(show) {
+  $("unbindPrompt").hidden = !show;
+  $("unbindMusic").setAttribute("aria-expanded", String(show));
+  if (show) $("keepMusic").focus();
+}
+$("unbindMusic").onclick = () => confirmRemoval(true);
+$("keepMusic").onclick = () => confirmRemoval(false);
+$("confirmUnbind").onclick = () => task(async () => {
+  confirmRemoval(false);
+  showBindingStatus(await api("music-unbind", {}));
+  note(musicBound ? "未能解除绑定，请重试。" : "已解除绑定，本机音乐会话已移除。", musicBound);
+});
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+function checkMusic(play) {
+  return task(async () => {
+    note(play ? "正在准备低音量试听…" : "正在检查曲库与解码，不会出声…");
+    const r = await api("music-check", play ? {play:true, speaker:$("previewSpeaker").value} : {});
+    if (!r.found) return note("没有找到曲目，请核对曲库和账号权限。", true);
+    const search = r.searched ? "曲名搜索命中" : "已从随机列表取得曲目，曲名搜索未命中";
+    if (!r.decoded) return note(search + "。解码未通过，请检查音频格式。", true);
+    const preview = !play ? "未播放声音。" : r.played ? "已写入音频输出，请确认听感。" : "试听未完成，请检查音频输出。";
+    note(search + "，已解码 " + Number(r.seconds).toFixed(1) + " 秒。" + preview, play && !r.played);
+  });
+}
+$("musicCheck").onclick = () => checkMusic(false);
+$("musicPreview").onclick = () => checkMusic(true);
 $("audioCancel").onclick = async () => {
   try { await api("audio-cancel", {}); }
   catch { note("未收到停止确认，请检查设备状态", true); }

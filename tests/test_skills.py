@@ -21,7 +21,7 @@ class SkillTests(unittest.TestCase):
         self.player.adjust_music.return_value = None
 
     def speaker(self, mode="off", *, music=False):
-        cfg = dict(settings.DEFAULTS, dialog=mode, music_username="stub" if music else "")
+        cfg = dict(settings.DEFAULTS, dialog=mode, music_mode="external", music_username="stub" if music else "")
         return Assistant(cfg, self.player, Mock())
 
     def test_calendar_and_greetings_route_locally_in_all_modes(self):

@@ -112,6 +112,9 @@ def _tracks(items):
 
 
 class Music:
+    def configured(self):
+        return True  # The external client requires a non-empty login.
+
     def __init__(self, base_url: str, username: str, password: str, *, network: str = ""):
         self._network = outbound.validate(network)
         try:

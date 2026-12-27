@@ -143,7 +143,7 @@ class LiveAudio:
                 # Transfer only after the device switch succeeded. Track IDs are per account.
                 assistant.harness.inherit(
                     self.assistant.harness, same_network="network" not in changed,
-                    same_library=not changed.intersection({"music_url", "music_username", "music_password"}))
+                    same_library=not changed.intersection({"music_mode", "music_url", "music_username", "music_password"}))
                 self.assistant.harness.reset_dialog()
             if "volume" in changed:
                 self.player.set_volume(config["volume"])

@@ -223,8 +223,8 @@ dialog{width:min(calc(100% - 30px),480px)}
 .editor #wake{padding:5px 15px;border-radius:18px;background:var(--paper)}
 #group-tts,.editor #wake .check+.check{border-top:1px solid var(--line)}
 #group-tts{padding-top:15px}
-form dialog[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
-form .dialog-top{margin:0;position:static;flex:none}
+form dialog[open],#musicBinding[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
+form .dialog-top,#musicBinding .dialog-top{margin:0;position:static;flex:none}
 .editor{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:4px 24px 20px}
 .editor .pair>*+*,.editor .provider+.provider{margin-top:15px}
 .editor :is(input,select){scroll-margin-block:14px}
@@ -267,8 +267,8 @@ form .dialog-top{margin:0;position:static;flex:none}
  .dialog-actions{padding-bottom:max(18px,env(safe-area-inset-bottom))}
 }
 @media(max-height:480px){
- form dialog[open]{max-height:96dvh}
- form .dialog-top{padding:6px 16px}
+ form dialog[open],#musicBinding[open]{max-height:96dvh}
+ form .dialog-top,#musicBinding .dialog-top{padding:6px 16px}
  .dialog-actions{padding:6px 16px max(6px,env(safe-area-inset-bottom))}
 }
 @media(max-width:375px){
@@ -284,4 +284,35 @@ form .dialog-top{margin:0;position:static;flex:none}
 @media(max-width:720px), (pointer:coarse) and (max-height:500px) and (max-width:980px){
  header{flex-wrap:wrap;row-gap:12px}.modes{order:3;width:100%}.modes button{min-height:44px}
  .tools #help{min-width:44px}.tools #help span{display:none}
+}
+
+/* Music session and the separate, temporary certificate and sign-in dialog. */
+:is(#musicSheet,#musicBinding) .feedback{max-height:20dvh;overflow:auto}
+.music-account,#musicProof{border:1px solid var(--line);border-radius:20px;background:var(--paper);padding:15px}
+.music-status,.music-buttons,.music-port{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.music-status{justify-content:space-between}
+#musicStatus{font-size:13px;font-weight:550;color:var(--sub)}
+#musicStatus.bound{color:var(--accent)}
+#musicStatus.bound::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:6px}
+#musicSheet :is(.music-account,.music-tests) p,#musicBinding .editor p{font-size:13px;margin-top:7px}
+.music-buttons,.music-tests>button{margin-top:12px}
+.music-buttons button{flex:1 1 auto;padding-inline:12px}
+#musicSheet .music-source{display:inline-flex;min-height:36px;color:var(--accent);font-size:13px;font-weight:500;padding:0;margin:3px 0 0}
+.music-tests,#unbindPrompt{border-top:1px solid var(--line);padding-top:14px}
+#unbindPrompt{margin-top:12px}
+#unbindPrompt p,#unbindPrompt .discard{color:var(--alert)}
+.music-tests h3,#musicProof h3{font-size:15px;line-height:1.4}
+.music-port{align-items:flex-end}
+.music-port label{flex:1 1 126px}
+.music-port button{min-height:46px;padding-inline:14px}
+#musicBinding .editor,#musicSheet .editor{min-width:0;overflow-wrap:anywhere}
+#musicFingerprint{display:block;max-width:32ch;margin:12px auto;color:var(--ink);font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;user-select:all}
+#musicProof .check{margin-top:8px}
+#musicProof input{margin-right:3px}
+#musicBinding::backdrop{background:#0d193939}
+@media(max-width:375px){
+ :is(#musicBinding,#musicSheet) .editor{padding-inline:16px}
+ .music-account,#musicProof{padding:12px}
+ #musicFingerprint{max-width:16ch}
+ .music-tests .music-buttons button,.music-tests>button{width:100%}
 }

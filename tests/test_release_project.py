@@ -30,6 +30,21 @@ class ProjectTest(unittest.TestCase):
             row = f"{sha256(b'demo').hexdigest()}  {name}\n"
             pins[key] = sha256(row.encode()).hexdigest()
         self.enterContext(patch.object(project, "PINS", pins))
+        helpers = {"app/bin/heybox-music", "app/notices/heybox-music-source.zip"}
+        for name in helpers:
+            self.put(self.package / name, b"helper")
+        self.enterContext(patch.object(project, "music_digests", side_effect=lambda root:
+                                       {name: sha256(b"helper").hexdigest() for name in helpers}))
+
+    def test_rejects_changed_music_helper_and_missing_source(self):
+        binary = self.package / "app/bin/heybox-music"
+        binary.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            project.release(self.root)
+        binary.write_bytes(b"helper")
+        (self.package / "app/notices/heybox-music-source.zip").unlink()
+        with self.assertRaises(ValueError):
+            project.release(self.root)
 
     @staticmethod
     def put(path, content):
@@ -55,7 +70,7 @@ class ProjectTest(unittest.TestCase):
                 self.assertFalse(info.pax_headers)
                 self.assertTrue(info.isdir() or info.isfile())
                 name = info.name.removeprefix(self.title + "/")
-                executable = info.isdir() or name.startswith("heybox/cmd/")
+                executable = info.isdir() or name.startswith(("heybox/cmd/", "heybox/app/bin/"))
                 self.assertEqual(info.mode, 0o755 if executable else 0o644)
                 if info.isfile():
                     self.assertNotIn(name, contents)

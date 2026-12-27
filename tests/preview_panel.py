@@ -6,13 +6,38 @@ from unittest.mock import patch
 
 from heybox import server, settings
 
+DEVICES = {"mic": ["USB 会议麦克风", "内置麦克风"],
+           "speaker": ["USB 音箱", "USB DAC · 耳机输出", "不可用的音箱"]}
+
 
 class Preview(server.Worker):
     active = False
     gain = 35
+    bound = False
 
     def status(self):
         return dict(self.message, running=self.active, revision=self.revision)
+
+    def music_action(self, operation, payload):
+        # Keep the preview independent of the bundled helper, real music and audio devices.
+        if not isinstance(payload, dict):
+            raise server.PanelError("音乐请求参数无效")
+        if operation == "certificate":
+            return {"spki": "0123456789abcdef" * 4}
+        if operation in ("bind", "unbind"):
+            if self.active:
+                raise server.PanelError("请先关闭麦克风")
+            self.bound = operation == "bind"
+        if operation in ("status", "bind", "unbind"):
+            return {"bound": self.bound}
+        if operation == "check":
+            play = payload.get("play", False)
+            if type(play) is not bool:
+                raise server.PanelError("试听参数无效")
+            if play and (self.active or payload.get("speaker") not in DEVICES["speaker"]):
+                raise server.PanelError("请先关闭麦克风并选择试听音箱")
+            return {"found": True, "searched": True, "decoded": True, "seconds": 3, "played": play}
+        raise server.PanelError("未知音乐操作")
 
     def start(self):
         self.active = True
@@ -71,15 +96,13 @@ class Handler(server.Handler):
 
 
 def main():
-    devices = {"mic": ["USB 会议麦克风", "内置麦克风"],
-               "speaker": ["USB 音箱", "USB DAC · 耳机输出", "不可用的音箱"]}
     net = {"eth0": "192.0.2.20", "enp2s0": "192.0.2.32"}
     with TemporaryDirectory() as tmp, patch.dict(os.environ, TRIM_PKGETC=tmp), \
-            patch.object(server, "get_devices", return_value=devices), \
+            patch.object(server, "get_devices", return_value=DEVICES), \
             patch.object(server.network, "interfaces", return_value=net), \
             ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
         settings.save(settings.merge(settings.DEFAULTS, {
-            "mic": devices["mic"][0], "speaker": devices["speaker"][0], "network": "eth0"}))
+            "mic": DEVICES["mic"][0], "speaker": DEVICES["speaker"][0], "network": "eth0"}))
         httpd.worker = Preview()
         print(f"http://127.0.0.1:{httpd.server_port}/app/heybox", flush=True)
         try:
