@@ -12,6 +12,8 @@ cp -R app/vendor/pypinyin "$TRIM_APPDEST/vendor/"
 cp app/models/kws/tokens.txt "$TRIM_APPDEST/models/kws/"
 test -s app/vendor/pypinyin-*.dist-info/licenses/LICENSE.txt
 test -s "$TRIM_APPDEST/heybox/hermes-satellite-LICENSE.txt"
+test -s "$TRIM_APPDEST/heybox/LICENSE.ios27.txt"
+python3 -c 'import json; cfg=json.load(open("app/ui/config"))[".url"]["heybox.main"]; assert cfg["feature"]["app"]["navigationStyle"] == "default" and not cfg["allUsers"]'
 cleanup() {
     ./cmd/main stop || :
     rm -rf "$work"
@@ -27,6 +29,7 @@ grep -q '<title>HeyBox' "$work/page"
 request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
+request "$url/network" | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小飞", "小飞小飞"]'
 request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off","wake":["你好小星"]}' >/dev/null

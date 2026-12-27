@@ -1,0 +1,247 @@
+"""Worker reload protocol and transactional device switches without opening hardware."""
+from contextlib import ExitStack, redirect_stdout
+import io
+import json
+from queue import SimpleQueue
+import select
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock, call, patch
+
+from heybox import __main__ as worker
+from heybox import assistant, audio, settings
+from heybox.volume import parse_volume
+
+
+class WorkerPipeTest(unittest.TestCase):
+    def test_actual_pipe_accepts_multiple_lines_before_eof(self):
+        # Test just the worker's pipe reader. No audio device or worker startup.
+        code = """
+from heybox.__main__ import watch_parent
+class Commands:
+    def put(self, ack):
+        ack(True)
+watch_parent(Commands())
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as child:
+            try:
+                for _ in range(2):
+                    child.stdin.write(b"reload\n")
+                    child.stdin.flush()
+                    self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+                    self.assertEqual(json.loads(child.stdout.readline()), {"applied": True})
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=3), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_only_complete_reload_lines_acknowledge_and_eof_always_stops(self):
+        requests = SimpleQueue()
+        with patch.object(worker, "os") as system:
+            system.fdopen.return_value = io.BytesIO(b"bad\nreload\nreload unexpected\nreload\nreloa")
+            worker.watch_parent(requests)
+            system._exit.assert_called_once_with(0)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            requests.get_nowait()(True)
+            requests.get_nowait()(False)
+        self.assertTrue(requests.empty())
+        self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()],
+                         [{"applied": True}, {"applied": False}])
+
+
+class OutputReadyTest(unittest.TestCase):
+    def test_driver_requests_first_block_before_input_starts(self):
+        recorder = audio.Recorder()
+        with patch.object(audio, "devices", return_value={"speaker": {"out": 1}, "mic": {"in": 2}}), \
+                patch.object(audio.ma, "PlaybackDevice") as output, \
+                patch.object(audio.ma, "CaptureDevice") as mic, ExitStack() as stack:
+            def play(callback):
+                self.assertEqual(callback.send(480), bytes(480 * 4))
+                mic.return_value.__enter__.return_value.start.assert_not_called()
+
+            output.return_value.__enter__.return_value.start.side_effect = play
+            mic.return_value.__enter__.return_value.start.side_effect = lambda sink: sink.send(bytes(640))
+            audio.open_devices(stack, {"speaker": "out", "mic": "in"}, recorder, audio.Player(35))
+            self.assertEqual(recorder.frame(), bytes(640))
+
+    def test_no_playback_callback_never_starts_capture(self):
+        player = audio.Player(35)
+        with patch.object(audio, "devices", return_value={"mic": {}, "speaker": {}}), \
+                patch.object(audio.ma, "PlaybackDevice") as output, \
+                patch.object(audio.ma, "CaptureDevice") as mic, \
+                patch.object(audio.threading, "Event") as event:
+            event.return_value.wait.return_value = False
+            with self.assertRaises(audio.AudioError), ExitStack() as stack:
+                audio.open_devices(stack, settings.DEFAULTS, audio.Recorder(), player)
+            mic.return_value.__enter__.return_value.start.assert_not_called()
+            output.return_value.__exit__.assert_called_once()
+            mic.return_value.__exit__.assert_called_once()
+
+
+class LiveAudioTest(unittest.TestCase):
+    def setUp(self):
+        self.config = dict(settings.DEFAULTS, mic="old", speaker="old", music_username="stub", network="")
+        self.status = Mock()
+        self.events = []
+        self.load = self.enterContext(patch.object(settings, "load"))
+        self.wake = self.enterContext(patch.object(assistant, "Wake", side_effect=lambda _: Mock()))
+        self.record = self.enterContext(patch.object(assistant, "Recorder", side_effect=Mock))
+        for name in ("agent", "models", "music"):
+            self.enterContext(patch.object(settings, name, side_effect=lambda _: Mock()))
+        self.open = self.enterContext(patch.object(assistant, "open_devices", side_effect=self.connect))
+
+    def connect(self, stack, config, recorder, player):
+        device = config["mic"], config["speaker"]
+        self.events.append(("open", device))
+        stack.callback(self.events.append, ("close", device))
+        if "denied" in device:
+            raise PermissionError("private marker")
+        if "silent" in device:
+            recorder.frame.side_effect = audio.AudioError("private marker")
+
+    def session(self):
+        session = assistant.LiveAudio(self.config, self.status, self.enterContext(ExitStack()))
+        session.player.play(audio.cue())
+        session.player.adjust_music(parse_volume("声音小一点"))
+        session.assistant.harness.tracks = ["first", "second"]
+        session.assistant.harness.index = 1
+        return session
+
+    def test_staged_settings_preserve_playback_and_reset_changed_services(self):
+        session = self.session()
+        old = session.assistant
+        wake = session.wake
+        song = session.player.song
+        session.player.paused = True
+        self.load.return_value = dict(session.config, wake=["你好小星"])
+        self.assertTrue(session.reload())
+        self.load.assert_called_once_with(candidate=True)
+        self.assertIsNot(session.wake, wake)
+        self.assertIs(session.assistant, old)
+        for changes in [dict(dialog="off"), dict(network="eth1"), dict(chat_model="different")]:
+            with self.subTest(changes=changes):
+                previous = session.assistant
+                self.load.return_value = dict(session.config, **changes)
+                self.assertTrue(session.reload())
+                previous.models.reset.assert_called_once()
+                previous.harness.agent.reset.assert_called_once()
+                self.assertIsNot(session.assistant.models, previous.models)
+                self.assertIsNot(session.assistant.harness.music, previous.harness.music)
+                self.assertEqual(session.assistant.harness.tracks, ["first", "second"])
+                self.assertEqual(session.assistant.harness.index, 1)
+        self.load.return_value = dict(session.config, music_username="another")
+        self.assertTrue(session.reload())
+        self.assertFalse(session.assistant.harness.tracks)
+        self.assertIs(session.player.song, song)
+        self.assertTrue(session.player.paused)
+        self.assertEqual(session.player.music_level(), "25%")
+        self.open.assert_called_once()
+
+    def test_only_changed_volume_overrides_music_and_prompt_levels(self):
+        session = self.session()
+        box = session.assistant
+        session.player.adjust_music(parse_volume("静音"))
+        self.load.return_value = dict(self.config, autorun=True)
+        self.assertTrue(session.reload())
+        self.assertEqual(session.player.music_level(), "已静音")
+        session.recorder.flush.assert_not_called()
+        self.load.return_value = dict(self.config, volume=61)
+        self.assertTrue(session.reload())
+        self.assertEqual(session.player.music_level(), "61%")
+        self.assertEqual(session.player.gain, .61)
+        self.assertIs(session.assistant, box)
+        self.wake.assert_called_once()
+        self.open.assert_called_once()
+
+    def test_invalid_staging_and_wake_never_take_down_audio(self):
+        session = self.session()
+        old = session.wake
+        self.load.side_effect = FileNotFoundError("private marker")
+        self.assertFalse(session.reload())
+        self.load.side_effect = None
+        self.load.return_value = dict(self.config, wake=["你好小星"], speaker="other", volume=80)
+        self.wake.side_effect = RuntimeError("private marker")
+        self.assertFalse(session.reload())
+        self.assertIs(session.wake, old)
+        self.assertEqual(session.player.music_level(), "25%")
+        self.open.assert_called_once()
+        self.status.assert_not_called()
+
+    def test_device_handover_keeps_decoder_at_exact_sample(self):
+        session = self.session()
+        old_recorder = session.recorder
+        before = session.player.playback()
+        next(before)
+        first = before.send(480)
+        before.close()
+        self.load.return_value = dict(self.config, mic="new", speaker="new")
+        self.assertTrue(session.reload())
+        self.assertEqual(self.events, [("open", ("old", "old")), ("close", ("old", "old")),
+                                       ("open", ("new", "new"))])
+        self.assertIsNot(session.recorder, old_recorder)
+        session.recorder.frame.assert_called_once()
+        after = session.player.playback()
+        next(after)
+        reference = audio.Player(25)
+        reference.play(audio.cue())
+        uninterrupted = reference.playback()
+        next(uninterrupted)
+        self.assertEqual(first, uninterrupted.send(480))
+        self.assertEqual(after.send(480), uninterrupted.send(480))
+        after.close()
+        uninterrupted.close()
+
+    def test_failed_handover_closes_partial_pair_and_restores_exactly_once(self):
+        session = self.session()
+        old = session.assistant
+        session.player.paused = True
+        self.load.return_value = dict(self.config, mic="silent", speaker="new", volume=70, dialog="off")
+        self.assertFalse(session.reload())
+        self.assertEqual(self.events, [("open", ("old", "old")), ("close", ("old", "old")),
+                                       ("open", ("silent", "new")), ("close", ("silent", "new")),
+                                       ("open", ("old", "old"))])
+        self.assertIs(session.assistant, old)
+        self.assertEqual(session.config, self.config)
+        self.assertFalse(session.player.duck)
+        self.assertTrue(session.player.paused)
+        self.assertEqual(session.player.music_level(), "25%")
+        old.models.reset.assert_not_called()
+
+    def test_fatal_device_failure_acknowledges_once_and_stops_without_retry(self):
+        requests = SimpleQueue()
+        ack = Mock()
+        requests.put(ack)
+        self.load.return_value = dict(self.config, speaker="denied")
+        self.open.side_effect = [None, PermissionError("private marker"), OSError("private marker")]
+        with self.assertRaises(audio.AudioError) as err:
+            assistant.run(self.config, self.status, requests)
+        self.assertNotIn("private marker", str(err.exception))
+        ack.assert_called_once_with(False)
+        self.assertEqual(self.open.call_count, 3)
+        self.assertEqual([c.args[1]["speaker"] for c in self.open.call_args_list], ["old", "denied", "old"])
+
+    def test_command_in_progress_finishes_before_reload(self):
+        requests = SimpleQueue()
+        ack = Mock()
+        recorder, wake = Mock(), Mock()
+        recorder.frame.side_effect = [bytes(640), StopIteration]
+        self.record.side_effect = lambda: recorder
+        self.wake.side_effect = lambda _: wake
+        wake.feed.return_value = True
+        self.load.return_value = dict(self.config, volume=65)
+
+        def turn(_):
+            requests.put(ack)
+            self.load.assert_not_called()
+            ack.assert_not_called()
+            return ""
+
+        with patch.object(assistant.Assistant, "turn", side_effect=turn), self.assertRaises(StopIteration):
+            assistant.run(self.config, self.status, requests)
+        ack.assert_called_once_with(True)
+        self.assertEqual(self.status.call_args_list, [call("等待唤醒 · 音乐35%", ""),
+                                                      call("等待唤醒 · 音乐65%", "")])

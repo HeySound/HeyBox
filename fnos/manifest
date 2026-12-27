@@ -1,5 +1,5 @@
 appname=heybox
-version=0.3.0
+version=0.4.0
 display_name=HeyBox
 desc=接上麦克风和音箱，语音点歌、调节音量和问答。可选接入 OpenClaw。开发测试版。
 platform=x86

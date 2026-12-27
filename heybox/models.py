@@ -11,6 +11,8 @@ from threading import Lock, Timer
 from time import monotonic
 from urllib.parse import urlsplit
 
+from . import network as outbound
+
 
 class ModelError(RuntimeError):
     """Only safe, user-facing diagnostics. Never expose provider responses."""
@@ -21,8 +23,10 @@ class Endpoint:
     base_url: str
     model: str
     api_key: str = field(default="", repr=False)
+    network: str = field(default="", kw_only=True)
 
     def __post_init__(self):
+        outbound.validate(self.network)
         url = self.base_url
         try:
             if (not isinstance(url, str) or not url.isascii()
@@ -63,7 +67,11 @@ class Endpoint:
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         try:
-            with closing(transport(host, url.port, timeout=timeout)) as conn:
+            address = outbound.source(self.network, host)
+        except OSError:
+            raise ModelError("所选网卡暂无可用的 IPv4 地址") from None
+        try:
+            with closing(transport(host, url.port, timeout=timeout, source_address=address)) as conn:
                 conn.request(method, url.path.rstrip("/") + route, body, headers)
                 with conn.getresponse() as response:
                     if response.status != 200:

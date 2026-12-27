@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from . import network
 from .agent import OpenClaw
 from .models import Endpoint, Models
 from .music import Music
@@ -11,7 +12,7 @@ from .wakewords import LEGACY, PRESETS, compile_words
 
 WORDS = list(PRESETS)
 DEFAULTS = {
-    "mic": "", "speaker": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
+    "mic": "", "speaker": "", "network": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
     "local_asr": True, "local_tts": True,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
@@ -25,19 +26,22 @@ SECRETS = {"asr_key", "chat_key", "tts_key", "music_password", "agent_key"}
 
 
 def agent(config):
-    target = Endpoint(config["agent_url"], config["agent_model"], config["agent_key"])
+    target = Endpoint(config["agent_url"], config["agent_model"], config["agent_key"],
+                      network=config["network"])
     return OpenClaw(target) if config["dialog"] == "openclaw" else None
 
 
 def models(config):
     def endpoint(key):
-        return Endpoint(config[key + "_url"], config[key + "_model"], config[key + "_key"])
+        return Endpoint(config[key + "_url"], config[key + "_model"], config[key + "_key"],
+                        network=config["network"])
     return Models(endpoint("asr"), endpoint("chat"), endpoint("tts"), config["voice"],
                   local_asr=config["local_asr"], local_tts=config["local_tts"])
 
 
 def music(config):
-    return Music(config["music_url"], config["music_username"], config["music_password"])
+    return Music(config["music_url"], config["music_username"], config["music_password"],
+                 network=config["network"])
 
 
 def public(config):
@@ -63,6 +67,7 @@ def merge(old, changes):
                 key == "agent_key" and old["agent_model"] != cfg["agent_model"])):
             cfg[key] = ""  # Never carry an old secret to a new service.
     compile_words(cfg["wake"])
+    network.validate(cfg["network"])
     if not 1 <= cfg["volume"] <= 100 or not cfg["voice"].strip():
         raise ValueError("请检查音量及合成音色")
     if cfg["dialog"] not in ("model", "openclaw", "off"):
@@ -80,10 +85,16 @@ def path():
     return Path(os.environ["TRIM_PKGETC"]) / "settings.json"
 
 
-def load():
+def pending_path():
+    return path().with_name(".pending.json")
+
+
+def load(*, candidate=False):
     try:
-        saved = json.loads(path().read_bytes())
+        saved = json.loads((pending_path() if candidate else path()).read_bytes())
     except FileNotFoundError:
+        if candidate:
+            raise
         return {**DEFAULTS, "wake": WORDS.copy()}
     # Only migrate legacy settings on read. An explicit list can opt back into an old phrase.
     if isinstance(saved, dict) and saved.get("wake") in LEGACY:
@@ -91,8 +102,8 @@ def load():
     return merge(DEFAULTS, saved)
 
 
-def save(config):
-    dest = path()
+def save(config, *, candidate=False):
+    dest = pending_path() if candidate else path()
     with NamedTemporaryFile(dir=dest.parent, mode="w", encoding="utf-8", delete=False) as tmp:
         try:
             json.dump(config, tmp, ensure_ascii=False)

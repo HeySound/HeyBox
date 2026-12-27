@@ -40,6 +40,11 @@ class SpeakerHarness:
         self.index = 0
         self._volume_until = 0
 
+    def reset_dialog(self):
+        self.models.reset()
+        if self.agent:
+            self.agent.reset()
+
     def handle(self, text):
         now = monotonic()
         adjustment = parse_volume(text, followup=now < self._volume_until)
@@ -55,9 +60,7 @@ class SpeakerHarness:
                 return "音乐音量是百分之" + level[:-1] + "。"
             return "音乐已静音。"
         if phrase in ("结束对话", "重新开始对话", "新对话", "开启新对话"):
-            self.models.reset()
-            if self.agent:
-                self.agent.reset()
+            self.reset_dialog()
             return
         action, query = intent(text)
         if action != "chat":

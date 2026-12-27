@@ -2,89 +2,200 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>HeyBox · HeySound</title>
 <link rel="stylesheet" href="/app/heybox/app.css">
 <script defer src="/app/heybox/app.js"></script>
 </head>
 <body>
+<main data-mode="off">
 <header>
-  <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
-  <strong>HeyBox</strong><span class="family">HeySound</span>
-  <span id="status" role="status">连接中</span>
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+      <defs><linearGradient id="blue" x1="0" y1="0" x2=".15" y2="1"><stop stop-color="#38baff"/><stop offset="1" stop-color="#205be5"/></linearGradient></defs>
+      <rect width="64" height="64" rx="17" fill="url(#blue)"/>
+      <path d="M13 30v4m7.5-11v18M28 16v32m8-24v16m7.5-20v24M51 28v8" stroke="#fff" stroke-width="4.8"/>
+    </svg>
+    HeyBox
+  </div>
+  <div class="tools">
+    <button id="help" class="glass" type="button" aria-label="语音指南" aria-haspopup="dialog">
+      <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><path d="M9.5 9a2.63 2.63 0 1 1 4.3 2c-1.2.9-1.8 1.2-1.8 2.4M12 17h.01" stroke-width="2"/></svg><span>语音指南</span>
+    </button>
+    <button id="refresh" type="button" class="glass round refresh" title="刷新状态" aria-label="刷新状态">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 1 1-2.3-5.2L20 8m0-6v6h-6"/></svg>
+    </button>
+  </div>
 </header>
-<main>
-  <aside>
-    <div class="scene">
-      <svg viewBox="0 0 320 220" role="img" aria-label="蓝色网面音箱">
-        <defs>
-          <linearGradient id="face"><stop stop-color="#103888"/><stop offset=".18" stop-color="#2153b7"/><stop offset=".5" stop-color="#437be8"/><stop offset=".79" stop-color="#2765cc"/><stop offset="1" stop-color="#0c3389"/></linearGradient>
-          <linearGradient id="lid" x2=".2" y2="1"><stop stop-color="#84bdff"/><stop offset="1" stop-color="#2262ce"/></linearGradient>
-          <radialGradient id="shadow"><stop stop-color="#002866" stop-opacity=".32"/><stop offset="1" stop-color="#002866" stop-opacity="0"/></radialGradient>
-          <pattern id="mesh" width="5" height="5" patternUnits="userSpaceOnUse">
-            <path d="M0 0L5 5M5 0L0 5" stroke="#fff" stroke-opacity=".14" stroke-width=".7"/>
-            <circle cx="2.5" cy="2.5" r="1.5" fill="#0b2f71" fill-opacity=".58"/>
-          </pattern>
-          <path id="shape" d="M69 68 Q69 44 160 44T251 68V159C251 203 69 203 69 159Z"/>
-        </defs>
-        <g fill="none" stroke="#77a9ff" opacity=".48"><ellipse cx="160" cy="166" rx="153" ry="46"/><ellipse cx="160" cy="166" rx="127" ry="37"/></g>
-        <ellipse fill="url(#shadow)" cx="160" cy="177" rx="117" ry="32"/>
-        <use href="#shape" fill="url(#face)"/><use href="#shape" fill="url(#mesh)"/>
-        <ellipse cx="160" cy="66" rx="91" ry="30" fill="#103c99"/>
-        <ellipse cx="160" cy="62" rx="90" ry="29" fill="url(#lid)" stroke="#d3ebff" stroke-width="2.5" id="ring"/>
-        <ellipse cx="160" cy="61" rx="81" ry="23" fill="#1e5fc4" opacity=".45"/>
-        <path d="M111 61h12m73 0h12m-6 -4v8M156 57l11 4-11 4Z" fill="white" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M142 136v4m7-9v14m7-20v26m7-19v12m7-16v20m7-13v6" stroke="white" stroke-width="4" stroke-linecap="round"/>
-      </svg>
-      <h1 id="word" aria-live="polite">唤醒词</h1>
-      <p>说出唤醒词，听到提示音后再说话</p>
-      <button type="button" id="toggle" class="primary" disabled>开启麦克风</button>
-      <p id="detail" role="alert"></p>
-    </div>
-    <div class="examples">
-      <h3>试着说</h3>
-      <p id="example">“为什么天空是蓝色的？”</p>
-      <p>“播放《歌名》”</p>
-      <p>“声音小一点”　“再小一点”</p>
-      <p>“音乐静音”　“取消静音”</p>
-    </div>
-  </aside>
-  <form id="settings" autocomplete="off">
-    <nav aria-label="配置">
-      <button type="button" data-tab="devices" aria-pressed="true">音频设备</button>
-      <button type="button" data-tab="models" aria-pressed="false">语音模型</button>
-      <button type="button" data-tab="music" aria-pressed="false">飞牛音乐</button>
-    </nav>
-    <fieldset id="fields" disabled>
-      <section id="devices">
-        <div class="row"><h2>输入与输出</h2><button id="refresh" class="quiet" type="button">刷新设备</button></div>
-        <p>选择接在 NAS 上的设备。推荐使用带回声消除的 USB 会议音箱。</p>
-        <label>麦克风<select id="mic" name="mic"></select></label>
-        <label>音箱<select id="speaker" name="speaker"></select></label>
-        <p id="deviceInfo" class="warning"></p>
-        <div id="wakeGroup">
-          <div class="wake-options">
-            <div role="group" aria-labelledby="wakeTitle" aria-describedby="wakeHint wakeError">
-              <h3 id="wakeTitle">预设唤醒词 <span>可多选</span></h3>
-              <div id="wake"></div>
-            </div>
-            <label>自定义唤醒词 <span>可选</span>
-              <input id="customWake" name="customWake" spellcheck="false" placeholder="例如，你好小星"
-                     aria-describedby="wakeHint wakeError">
-            </label>
-          </div>
-          <p id="wakeHint">自定义词可单独使用，填入即启用，清空即取消。限 2～8 个汉字，推荐 4～6 字，避开近音词。</p>
-          <p id="wakeError" class="warning" role="alert"></p>
-        </div>
-        <label>启动音量 <output id="level" for="volume"></output>
-          <input type="range" id="volume" name="volume" min="1" max="100">
+<section class="hero" aria-label="音箱状态">
+    <svg class="wave" viewBox="0 0 888 223" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="ribbon"><stop stop-color="#6799ff" stop-opacity="0"/><stop offset=".39" stop-color="#6097ff" stop-opacity=".5"/><stop offset=".71" stop-color="#9172fa" stop-opacity=".65"/><stop offset="1" stop-color="#fcfcff" stop-opacity=".45"/></linearGradient>
+        <linearGradient id="surf" x1="0" y1=".3" x2="1" y2=".6"><stop stop-color="#c6e8ff" stop-opacity="0"/><stop offset=".62" stop-color="#76bdff"/><stop offset="1" stop-color="#8170fb"/></linearGradient>
+      </defs>
+      <path d="M246 162 Q448 22 575 106 T920 49 V117 Q775 80 595 172 T246 162" fill="url(#surf)" opacity=".19"/>
+      <path d="M242 180 Q461 210 636 123 T915 125 V226 H248Z" fill="url(#surf)" opacity=".18"/>
+      <g stroke="url(#ribbon)" stroke-width="1.05" opacity=".75">
+      <path d="M228 154 C360 169 438 16 569 98 S736 214 922 50"/>
+      <path d="M228 156 C360 165 438 24 569 102 S736 204 922 54"/>
+      <path d="M228 158 C360 161 438 32 569 106 S736 194 922 58"/>
+      <path d="M228 160 C360 157 438 40 569 110 S736 184 922 62"/>
+      <path d="M228 162 C360 153 438 48 569 114 S736 174 922 66"/>
+      <path d="M228 164 C360 149 438 56 569 118 S736 164 922 70"/>
+      <path d="M228 166 C360 145 438 64 569 122 S736 154 922 74"/>
+      <path d="M228 168 C360 141 438 72 569 126 S736 144 922 78"/>
+      <path d="M228 170 C360 137 438 80 569 130 S736 134 922 82"/>
+      <path d="M228 172 C360 133 438 88 569 134 S736 124 922 86"/>
+      <path d="M228 174 C360 129 438 96 569 138 S736 114 922 90"/>
+      <path d="M228 176 C360 125 438 104 569 142 S736 104 922 94"/>
+      <path d="M228 178 C360 121 438 112 569 146 S736 94 922 98"/>
+      <path d="M228 180 C360 117 438 120 569 150 S736 84 922 102"/>
+      <path d="M228 182 C360 113 438 128 569 154 S736 74 922 106"/>
+      <path d="M228 184 C360 109 438 136 569 158 S736 64 922 110"/>
+      <path d="M228 186 C360 105 438 144 569 162 S736 54 922 114"/>
+      <path d="M228 188 C360 101 438 152 569 166 S736 44 922 118"/>
+      </g>
+    </svg>
+    <svg class="speaker" viewBox="0 0 266 218" aria-hidden="true">
+      <defs>
+        <radialGradient id="ground"><stop stop-color="#152654" stop-opacity=".56"/><stop offset=".57" stop-color="#273f8d" stop-opacity=".3"/><stop offset="1" stop-color="#405cd9" stop-opacity="0"/></radialGradient>
+        <linearGradient id="cone"><stop stop-color="#20263d"/><stop offset=".07" stop-color="#353e58"/><stop offset=".25" stop-color="#485370"/><stop offset=".38" stop-color="#38445f"/><stop offset=".73" stop-color="#15203a"/><stop offset=".92" stop-color="#0b132d"/><stop offset="1" stop-color="#425381"/></linearGradient>
+        <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#d9ebff" stop-opacity=".5"/><stop offset=".28" stop-color="#516387" stop-opacity="0"/><stop offset=".7" stop-color="#0b1025" stop-opacity="0"/><stop offset="1" stop-color="#060e1c" stop-opacity=".94"/></linearGradient>
+        <linearGradient id="rim"><stop stop-color="#8eaffa"/><stop offset=".17" stop-color="#d7eaff"/><stop offset=".5" stop-color="#7684aa"/><stop offset=".85" stop-color="#354273"/><stop offset="1" stop-color="#93a1c9"/></linearGradient>
+        <linearGradient id="disk" x2=".2" y2="1"><stop stop-color="#0a0e23"/><stop offset=".6" stop-color="#263250"/><stop offset="1" stop-color="#42516b"/></linearGradient>
+        <linearGradient id="glow" x1="0" x2="1" y1=".7" y2=".3"><stop stop-color="#46c5ff"/><stop offset=".23" stop-color="#47ebff"/><stop offset=".5" stop-color="#4d81ff"/><stop offset=".74" stop-color="#bc7cff"/><stop offset="1" stop-color="#ffc3e3"/></linearGradient>
+        <radialGradient id="aura"><stop stop-color="#ecf9ff"/><stop offset=".17" stop-color="#43e5ff"/><stop offset=".4" stop-color="#267aff"/><stop offset=".75" stop-color="#783cff" stop-opacity=".54"/><stop offset="1" stop-color="#3d44fb" stop-opacity="0"/></radialGradient>
+        <pattern id="weave" width="4" height="4" patternUnits="userSpaceOnUse">
+          <path d="M0 0L4 4M4 0L0 4" stroke="#b8c7db" stroke-width=".68" opacity=".5"/>
+          <path d="M.5 2L2 .6L3.5 2L2 3.4Z" fill="#01091e" opacity=".93"/>
+          <path d="M1.2 3.15L2 3.7L2.8 3.15" stroke="#f2f6ff" stroke-width=".44" opacity=".67"/>
+        </pattern>
+        <path id="shell" d="M55 59C56 37 82 23 132 23C182 23 210 38 211 59Q216 107 210 156C207 181 181 194 133 194C84 194 58 181 56 156Q50 109 55 59Z"/>
+      </defs>
+      <ellipse cx="138" cy="187" rx="126" ry="27" fill="url(#ground)"/>
+      <ellipse cx="132" cy="189" rx="81" ry="13" fill="url(#ground)"/>
+      <ellipse cx="133" cy="180" rx="59" ry="15" fill="#182345"/>
+      <use href="#shell" fill="url(#cone)"/>
+      <use href="#shell" fill="url(#weave)" opacity=".91"/>
+      <use href="#shell" fill="url(#shade)"/>
+      <ellipse cx="133" cy="49" rx="68" ry="25.5" fill="#10162c"/>
+      <ellipse cx="133" cy="47.5" rx="68" ry="25.3" fill="url(#rim)"/>
+      <ellipse cx="133" cy="47" rx="66.8" ry="24.3" fill="url(#disk)"/>
+      <g class="light">
+        <ellipse class="pulse" cx="133" cy="48" rx="48" ry="20" fill="url(#aura)" opacity=".9"/>
+        <ellipse cx="133" cy="47" rx="64" ry="22.8" class="ring" stroke="url(#glow)" stroke-width="1.35"/>
+        <path d="M101 48Q112 40 132 48T165 46Q153 55 131 49T101 48" fill="#b9fcff" opacity=".7"/>
+      </g>
+      <path d="M82 48h8m85 0h8m-4-2.4v4.8" stroke="#f7fbff" stroke-width="1.45"/>
+      <path d="M126 155v4m4-7v10m4-12v14m4-11v8m4-6v4" stroke="#d4e4ff" stroke-width="1.8" opacity=".92"/>
+    </svg>
+
+  <div class="hero-inner">
+    <div class="status"><i></i><span id="status">正在连接</span></div>
+    <h1 id="active" aria-live="polite">正在连接</h1>
+    <p id="helptext"></p>
+    <button type="button" id="toggle" class="power primary" disabled><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.3 5.8a9 9 0 1 0 11.4 0"/></svg><span>开启麦克风</span></button>
+  </div>
+</section>
+<p id="detail" class="notice" role="alert" hidden></p>
+<p id="notice" class="notice" role="status" hidden></p>
+<form id="settings" autocomplete="off" novalidate>
+  <fieldset id="fields" class="panels" disabled>
+    <section>
+      <h2>语音与服务</h2>
+      <div class="group">
+        <button type="button" class="row open" data-sheet="wakeSheet" aria-haspopup="dialog" aria-controls="wakeSheet">
+          <span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span>
+          <span class="label"><b>唤醒词</b><span class="value" id="wakeSheetValue"></span></span>
+          <svg class="chevron" width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="m5 4 6 6-6 6" stroke-width="2.2"/></svg>
+        </button>
+        <button type="button" class="row open" data-sheet="voiceSheet" aria-haspopup="dialog" aria-controls="voiceSheet">
+          <span class="tile voice-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8v8l3.5.1L14 21V3L8.5 8Z"/><path d="M17.1 8a6.7 6.7 0 0 1 0 8m2.6-10.6a10.3 10.3 0 0 1 0 13.2"/></svg></span>
+          <span class="label"><b>识别与合成</b><span class="value" id="voiceSheetValue"></span></span>
+          <svg class="chevron" width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="m5 4 6 6-6 6" stroke-width="2.2"/></svg>
+        </button>
+        <button type="button" class="row open" data-sheet="modelSheet" aria-haspopup="dialog" aria-controls="modelSheet">
+          <span class="tile chat-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 11.5c0 4.5-4.2 8-9.5 8a12 12 0 0 1-3.4-.4L3.7 21l.9-4.4a7 7 0 0 1-2.1-5.1c0-4.5 4.2-8 9.5-8s9.5 3.5 9.5 8Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.3"/></svg></span>
+          <span class="label"><b>智能问答</b><span class="value" id="modelSheetValue"></span></span>
+          <svg class="chevron" width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="m5 4 6 6-6 6" stroke-width="2.2"/></svg>
+        </button>
+        <button type="button" class="row open" data-sheet="musicSheet" aria-haspopup="dialog" aria-controls="musicSheet">
+          <span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span>
+          <span class="label"><b>飞牛音乐</b><span class="value" id="musicSheetValue"></span></span>
+          <svg class="chevron" width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="m5 4 6 6-6 6" stroke-width="2.2"/></svg>
+        </button>
+      </div>
+    </section>
+    <section>
+      <h2>设备与连接</h2>
+      <div class="group">
+        <label class="row picker">
+          <span class="tile mic-color"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.3" y="2" width="7.4" height="13" rx="3.7"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3.5 0h7"/></svg></span>
+          <span class="label"><b>麦克风</b><span class="value" id="micValue"></span></span>
+          <svg class="chevron" width="15" height="21" viewBox="0 0 16 22" aria-hidden="true"><path d="m4 8 4-4 4 4m-8 6 4 4 4-4"/></svg>
+          <select id="mic" name="mic" aria-label="麦克风"></select>
         </label>
-        <p>语音只调节音乐，提示音和回答保持启动音量。重新开启麦克风后恢复设置值。</p>
-        <label class="check"><input type="checkbox" name="autorun">应用启动时自动开启麦克风</label>
-      </section>
-      <section id="models" hidden>
-        <h2>语音与对话</h2>
-        <p>点歌和音量由 HeyBox 本地处理。普通话识别和中文合成默认在 NAS 上运行。</p>
+        <label class="row picker">
+          <span class="tile sound"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="14.3" r="3.6"/><path d="M11.9 6.5h.2" stroke-width="2.8"/></svg></span>
+          <span class="label"><b>音频输出</b><span class="value" id="speakerValue"></span></span>
+          <svg class="chevron" width="15" height="21" viewBox="0 0 16 22" aria-hidden="true"><path d="m4 8 4-4 4 4m-8 6 4 4 4-4"/></svg>
+          <select id="speaker" name="speaker" aria-label="音频输出"></select>
+        </label>
+        <label class="row picker">
+          <span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span>
+          <span class="label"><b>网络接口</b><span class="value" id="networkValue"></span></span>
+          <svg class="chevron" width="15" height="21" viewBox="0 0 16 22" aria-hidden="true"><path d="m4 8 4-4 4 4m-8 6 4 4 4-4"/></svg>
+          <select id="network" name="network" aria-label="网络接口"></select>
+        </label>
+        <label class="row">
+          <span class="tile resume"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V12M6.4 5.5a8.8 8.8 0 1 0 11.2 0" stroke-width="2.4"/></svg></span>
+          <span class="label"><b>自动恢复</b><small>随应用启动开启麦克风</small></span>
+          <input type="checkbox" role="switch" name="autorun">
+        </label>
+      </div>
+    </section>
+    <label class="volume">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zm13 0q3 3 0 6m3-9q5 6 0 12"/></svg>
+      <span>启动音量</span>
+      <input type="range" id="volume" name="volume" min="1" max="100" aria-label="启动音量">
+      <output id="level" for="volume"></output>
+    </label>
+  </fieldset>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 0.4.0</span></div>
+  <div class="actions glass" id="applybar">
+    <p id="changes" role="status"></p>
+    <button type="button" class="discard" id="undo" hidden>取消</button>
+    <button type="submit" class="primary" id="save" hidden>应用更改</button>
+    <button type="button" class="power primary" id="mobileToggle" disabled><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.3 5.8a9 9 0 1 0 11.4 0"/></svg><span>开启麦克风</span></button>
+  </div>
+  <dialog id="wakeSheet" aria-labelledby="wakeSheetTitle">
+    <div class="dialog-top"><h2 id="wakeSheetTitle">唤醒词</h2><button class="round dismiss" type="button" aria-label="关闭唤醒词"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+    <div class="editor"><p>可同时使用多个唤醒词。建议选 4～6 个字，避开读音相近的词。</p>
+      <div id="wake"></div>
+      <label>自定义唤醒词<input id="customWake" placeholder="例如，你好小星" spellcheck="false" aria-describedby="wakeHint"></label>
+      <p id="wakeHint">限 2～8 个汉字。清空可移除，也可以关闭两个预设，只用自定义词。</p></div>
+    <div class="dialog-actions">
+      <p class="feedback" role="status"></p>
+      <button type="button" class="discard dismiss">取消</button>
+      <button type="submit" class="primary commit">应用更改</button>
+    </div>
+  </dialog>
+  <dialog id="voiceSheet" aria-labelledby="voiceSheetTitle">
+    <div class="dialog-top"><h2 id="voiceSheetTitle">识别与合成</h2><button class="round dismiss" type="button" aria-label="关闭识别与合成"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+    <div class="editor"><p>默认在 NAS 上识别普通话并合成回答。关闭内置选项后可改用本机 GPU 服务或云端接口。</p>
+      <div id="voiceProviders"></div>
+      <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
+      <p>外部识别服务会收到唤醒后的指令录音，合成服务会收到待朗读文本。更换地址请重填密钥。</p></div>
+    <div class="dialog-actions">
+      <p class="feedback" role="status"></p>
+      <button type="button" class="discard dismiss">取消</button>
+      <button type="submit" class="primary commit">应用更改</button>
+    </div>
+  </dialog>
+  <dialog id="modelSheet" aria-labelledby="modelSheetTitle">
+    <div class="dialog-top"><h2 id="modelSheetTitle">智能问答</h2><button class="round dismiss" type="button" aria-label="关闭智能问答"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+    <div class="editor">        <p>点歌和音量由 HeyBox 本地处理。直连模型可用本机 Ollama 或兼容 OpenAI 的服务。</p>
         <label>问答方式
           <select name="dialog">
             <option value="model">直连模型 · 本机或云端</option>
@@ -100,28 +211,40 @@
             <div id="agentSecret"></div>
           </div>
           <button type="button" id="probe" class="secondary">检查已保存的助手</button>
-          <p>只查询助手列表。请另行核对权限和对话端点。</p>
+          <p>应用更改后重新打开即可检查。只查询助手列表，请另行核对权限和对话端点。</p>
         </div>
         <div id="providers"></div>
-        <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
-        <p>更换地址或助手标识后请重填密钥。外部识别服务接收指令录音，对话服务接收问题，合成服务接收待朗读文本。</p>
-      </section>
-      <section id="music" hidden>
-        <h2>连接音桥</h2>
-        <p>先在 NAS 上安装飞牛音乐和第三方应用「音桥」，绑定有曲库权限的账号并开启 OpenSubsonic。</p>
+<p>对话服务会收到问题。更换地址或助手标识请重填密钥。</p></div>
+    <div class="dialog-actions">
+      <p class="feedback" role="status"></p>
+      <button type="button" class="discard dismiss">取消</button>
+      <button type="submit" class="primary commit">应用更改</button>
+    </div>
+  </dialog>
+  <dialog id="musicSheet" aria-labelledby="musicSheetTitle">
+    <div class="dialog-top"><h2 id="musicSheetTitle">飞牛音乐</h2><button class="round dismiss" type="button" aria-label="关闭飞牛音乐"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+    <div class="editor">        <p>先在 NAS 上安装飞牛音乐和第三方应用「音桥」，绑定有曲库权限的账号并开启 OpenSubsonic。</p>
         <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
         <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
         <div id="musicSecret"></div>
         <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。未配置时仍可语音问答。</p>
         <button type="button" id="ping" class="secondary">测试已保存的连接</button>
-      </section>
-    </fieldset>
-    <footer>
-      <p id="notice" role="status"></p>
-      <button type="submit" id="save" class="primary" disabled>保存设置</button>
-    </footer>
-  </form>
+</div>
+    <div class="dialog-actions">
+      <p class="feedback" role="status"></p>
+      <button type="button" class="discard dismiss">取消</button>
+      <button type="submit" class="primary commit">应用更改</button>
+    </div>
+  </dialog>
+</form>
 </main>
-<div class="privacy">唤醒词在 NAS 本地识别。开启麦克风前请告知同一空间内的其他人。</div>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="dialog-top"><h2 id="guideTitle">语音指南</h2><button class="round dismiss" type="button" aria-label="关闭语音指南"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+  <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span><div><h3>先唤醒小飞</h3><p id="examples"></p></div></div>
+  <div class="tip"><span class="tile chat-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 11.5c0 4.5-4.2 8-9.5 8a12 12 0 0 1-3.4-.4L3.7 21l.9-4.4a7 7 0 0 1-2.1-5.1c0-4.5 4.2-8 9.5-8s9.5 3.5 9.5 8Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.3"/></svg></span><div><h3>语音问答</h3><p id="example"></p></div></div>
+  <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>连接音桥后说“播放”加歌名，也可以说“下一首”“暂停音乐”“声音小一点”。语音只调整音乐，提示音和回答保持启动音量。</p></div></div>
+  <div class="tip"><span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span><div><h3>设备与网络</h3><p>切换音频设备时播放会短暂停顿。所选网卡为外部 HTTPS 连接指定 IPv4 源地址，实际路由由系统决定。本机回环不受影响。</p></div></div>
+  <p>开启麦克风前请告知在场人员。关闭网页不会停止监听，请用“关闭麦克风”停止。</p>
+</dialog>
 </body>
 </html>

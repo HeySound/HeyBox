@@ -56,15 +56,91 @@ class Assistant:
         return ""
 
 
-def run(config, status):
-    recorder, player = Recorder(), Player(config["volume"])
-    assistant = Assistant(config, player, status)
-    wake = Wake(config["wake"])
+class LiveAudio:
+    """Own one playback stream across configuration changes between turns."""
+    def __init__(self, config, status, devices):
+        self.config = config
+        self.status = status
+        self.devices = devices
+        self.player = Player(config["volume"])
+        self.assistant = Assistant(config, self.player, status)
+        self.wake = Wake(config["wake"])
+        self.recorder = Recorder()
+        open_devices(devices, config, self.recorder, self.player)
+
+    def _reconnect(self, config):
+        # Close even a partially opened pair before attempting the original devices.
+        self.devices.close()
+        recorder = Recorder()
+        open_devices(self.devices, config, recorder, self.player)
+        recorder.frame()  # A driver may report success without delivering samples.
+        self.recorder = recorder
+
+    def reload(self):
+        try:
+            config = settings.load(candidate=True)
+            changed = {key for key, value in config.items() if self.config.get(key) != value}
+            if not changed - {"autorun"}:
+                self.config = config
+                return True
+            wake = self.wake
+            if "wake" in changed:
+                wake = Wake(config["wake"])
+            elif changed - {"autorun", "volume"}:
+                wake.reset()
+            assistant = self.assistant
+            if changed - {"autorun", "volume", "wake", "mic", "speaker"}:
+                assistant = Assistant(config, self.player, self.status)
+                if not changed.intersection({"music_url", "music_username", "music_password"}):
+                    # Track IDs belong to the previous bridge and account.
+                    assistant.harness.tracks = self.assistant.harness.tracks
+                    assistant.harness.index = self.assistant.harness.index
+        except Exception:
+            return False  # Driver and provider exceptions may contain private configuration.
+
+        switching = bool(changed.intersection({"mic", "speaker"}))
+        if switching:
+            self.player.duck = True
+        try:
+            if switching:
+                try:
+                    self._reconnect(config)
+                except Exception:
+                    try:
+                        self._reconnect(self.config)
+                    except Exception:
+                        raise AudioError("新旧音频设备均不可用，请检查连接和权限") from None
+                    return False
+            if assistant is not self.assistant:
+                self.assistant.harness.reset_dialog()
+            if "volume" in changed:
+                self.player.set_volume(config["volume"])
+            # Never process buffered speech from an old device or provider in a new context.
+            self.recorder.flush()
+            self.config, self.wake, self.assistant = config, wake, assistant
+            return True
+        finally:
+            if switching:
+                self.player.duck = False
+
+
+def run(config, status, requests=None):
     with ExitStack() as stack:
-        open_devices(stack, config, recorder, player)
+        session = LiveAudio(config, status, stack)
+        player = session.player
         prev = None
         detail = ""
         while True:
+            if requests is not None and not requests.empty():
+                acknowledge = requests.get_nowait()
+                success = False
+                try:
+                    success = session.reload()
+                finally:
+                    acknowledge(success)
+                detail = "" if success else "更改未生效，正在使用原设置"
+                prev = None
+                continue
             if player.error:
                 detail, player.error = player.error, None
             state = "等待唤醒" if player.song is None else (
@@ -73,7 +149,15 @@ def run(config, status):
             if (state, detail) != prev:
                 status(state, detail)
                 prev = (state, detail)
-            if wake.feed(recorder.frame()):
-                detail = assistant.turn(recorder)
-                wake.reset()
+            try:
+                frame = session.recorder.frame()
+            except AudioError:
+                if requests is not None and not requests.empty():
+                    continue  # Allow an explicit switch away from a disconnected microphone.
+                raise
+            if requests is not None and not requests.empty():
+                continue
+            if session.wake.feed(frame):
+                detail = session.assistant.turn(session.recorder)
+                session.wake.reset()
                 prev = None

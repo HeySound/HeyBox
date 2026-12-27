@@ -9,6 +9,8 @@ import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit
 
+from . import network as outbound
+
 
 class MusicError(RuntimeError):
     """Safe for a spoken error message. Never include upstream text."""
@@ -50,7 +52,8 @@ def _response(body: bytes) -> dict:
 
 
 class Music:
-    def __init__(self, base_url: str, username: str, password: str):
+    def __init__(self, base_url: str, username: str, password: str, *, network: str = ""):
+        self._network = outbound.validate(network)
         try:
             if (not isinstance(base_url, str) or not base_url.isascii()
                     or any(ord(c) <= 32 or ord(c) == 127 or c in "?#\\" for c in base_url)):
@@ -84,8 +87,14 @@ class Music:
         salt = secrets.token_hex(8)
         media = method == "stream"
         # http.client neither uses environment proxies nor follows redirects.
-        conn = self._connection(self._host, self._port, timeout=30 if media else 8)
         try:
+            address = outbound.source(self._network, self._host)
+        except OSError:
+            raise MusicError("所选网卡暂无可用的 IPv4 地址") from None
+        conn = None
+        try:
+            conn = self._connection(self._host, self._port, timeout=30 if media else 8,
+                                    source_address=address)
             token = hashlib.md5((self._password + salt).encode()).hexdigest()
             data = urlencode(dict(u=self._username, t=token, s=salt, v="1.16.1",
                                   c="HeyBox", f="json", **params))
@@ -117,7 +126,8 @@ class Music:
         except (OSError, ValueError, http.client.HTTPException):
             raise MusicError("连接音桥失败，请检查服务和网络") from None
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def ping(self) -> None:
         _response(self._post("ping"))

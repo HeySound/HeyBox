@@ -1,4 +1,6 @@
 import json
+import os
+from queue import SimpleQueue
 import sys
 
 
@@ -6,16 +8,26 @@ def report(state, detail=""):
     print(json.dumps({"state": state, "detail": detail}), flush=True)
 
 
-def listen():
-    import os
-    import threading
+def applied(success):
+    print(json.dumps({"applied": success}), flush=True)
 
-    def watch_parent():
-        # The manager closes this private pipe on stop, including abnormal exit.
-        os.read(0, 1)
+
+def watch_parent(requests):
+    # Keep EOF independent of model/driver calls, even while applying new settings.
+    try:
+        with os.fdopen(0, "rb", buffering=0, closefd=False) as pipe:
+            for line in pipe:
+                if line == b"reload\n":
+                    requests.put(applied)
+    finally:
         os._exit(0)
 
-    threading.Thread(target=watch_parent, daemon=True).start()
+
+def listen():
+    import threading
+
+    requests = SimpleQueue()
+    threading.Thread(target=watch_parent, args=(requests,), daemon=True).start()
     try:
         from . import settings
         from .audio import AudioError, ma
@@ -24,7 +36,7 @@ def listen():
         report("未启动", "音频运行库不可用，请检查架构和 Python 版本")
         return 1
     try:
-        run(settings.load(), report)
+        run(settings.load(), report, requests)
     except AudioError as error:
         report("未启动", str(error))
     except ma.MiniaudioError:

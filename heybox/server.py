@@ -1,15 +1,17 @@
 """fnOS administrator panel. Bind only the private Unix socket."""
 import http.server
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
+from secrets import token_hex
 import signal
 import socketserver
 import subprocess
 import sys
 import threading
 
-from . import settings
+from . import network, settings
 from .models import ModelError
 from .music import MusicError
 from .wakewords import WakeWordError
@@ -29,17 +31,94 @@ class Worker:
         self.process = None
         self.message = {"state": "麦克风已关闭", "detail": ""}
         self.lock = threading.RLock()
+        # Serialize editors without holding the stdout reader's lock during an audio change.
+        self.edit = threading.Lock()
+        self.revision = token_hex(16)
+        self.applied = threading.Event()
+        self.accepted = False
+        self.pending = None
 
     def status(self):
         with self.lock:
             running = self.process is not None and self.process.poll() is None
-            return {**self.message, "running": running}
+            return {**self.message, "running": running, "revision": self.revision}
+
+    def public(self):
+        with self.lock:
+            return {**settings.public(settings.load()), "revision": self.revision}
+
+    def _ack(self, child, accepted):
+        with self.lock:
+            if child is self.pending:
+                self.pending = None
+                self.accepted = accepted
+                self.applied.set()
+
+    def reload(self):
+        with self.lock:
+            child = self.process
+            if child is None or child.poll() is not None:
+                raise PanelError("音频服务已停止，请刷新后重试")
+            self.pending = child
+            self.applied.clear()
+            try:
+                child.stdin.write(b"reload\n")
+                child.stdin.flush()
+            except (ValueError, OSError):
+                self.pending = None
+                self.stop()
+                raise PanelError("音频服务连接中断，设置未更改") from None
+        # A running question finishes before the next change is picked up.
+        if not self.applied.wait(timeout=150):
+            self.stop()
+            raise PanelError("等待应用设置超时，麦克风已关闭，原设置保留")
+        if not self.accepted:
+            raise PanelError("无法应用新设置，已保留原配置。请检查设备连接和使用权限")
+
+    def update(self, data):
+        if not isinstance(data, dict):
+            raise PanelError("配置格式不正确")
+        with self.edit:
+            with self.lock:
+                running = self.status()["running"]
+                if (running or "revision" in data) and data.get("revision") != self.revision:
+                    raise PanelError("设置已更新，请刷新后重新编辑")
+                old = settings.load()
+                cfg = settings.merge(old, {k: v for k, v in data.items() if k != "revision"})
+                changed = {key for key in cfg if cfg[key] != old[key]}
+                if not changed:
+                    return self.public()
+                if "network" in changed and cfg["network"] and cfg["network"] not in network.interfaces():
+                    raise PanelError("所选网卡不可用，请刷新设备或选择自动")
+                live = running and bool(changed - {"autorun"})
+                if not live:
+                    settings.save(cfg)
+                    self.revision = token_hex(16)
+                    return self.public()
+            # The worker reads a private candidate. Concurrent probes see only committed settings.
+            settings.save(cfg, candidate=True)
+            try:
+                self.reload()
+                with self.lock:
+                    try:
+                        os.replace(settings.pending_path(), settings.path())
+                    except OSError:
+                        self.stop()  # Never leave the worker using uncommitted credentials.
+                        raise PanelError("保存设置失败，麦克风已关闭，请检查可用空间") from None
+                    self.revision = token_hex(16)
+                    return self.public()
+            finally:
+                settings.pending_path().unlink(missing_ok=True)
 
     def _watch(self, child):
         with child.stdout:
             for line in child.stdout:
                 try:
                     data = json.loads(line)
+                    if (isinstance(data, dict) and set(data) == {"applied"}
+                            and type(data["applied"]) is bool):
+                        self._ack(child, data["applied"])
+                        continue
                     if not (isinstance(data, dict) and set(data) == {"state", "detail"}
                             and all(isinstance(v, str) for v in data.values())):
                         continue
@@ -50,10 +129,12 @@ class Worker:
                         self.message = data
         child.wait()
         with self.lock:
+            self._ack(child, False)
             if child is self.process:
                 if self.message["state"] != "未启动":
                     self.message = {"state": "运行中断", "detail": "请检查音频设备和运行库"}
-                child.stdin.close()
+                with suppress(OSError, ValueError):
+                    child.stdin.close()
                 self.process = None
 
     def start(self):
@@ -72,7 +153,9 @@ class Worker:
             child, self.process = self.process, None
             self.message = {"state": "麦克风已关闭", "detail": ""}
             if child is not None:
-                child.stdin.close()
+                self._ack(child, False)
+                with suppress(OSError, ValueError):
+                    child.stdin.close()
                 try:
                     child.wait(timeout=2)
                 except subprocess.TimeoutExpired:
@@ -143,7 +226,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if route == "/state":
                 return self.send(self.server.worker.status())
             if route == "/settings":
-                return self.send(settings.public(settings.load()))
+                return self.send(self.server.worker.public())
+            if route == "/network":
+                return self.send(network.interfaces())
             if route == "/devices":
                 return self.send(get_devices())
             return self.send({}, 404)
@@ -165,21 +250,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise PanelError("请先选择并保存 OpenClaw")
             client.check()
             return {"ok": True}
-        with worker.lock:
-            if route == "/save":
-                if worker.status()["running"]:
-                    raise PanelError("请先关闭麦克风再修改配置")
-                cfg = settings.merge(settings.load(), payload)
-                settings.save(cfg)
-                return settings.public(cfg)
-            if route == "/start":
+        if route == "/save":
+            return worker.update(payload)
+        if route == "/start":
+            with worker.edit:
                 settings.load()
                 worker.start()
-            elif route == "/stop":
-                worker.stop()
-            else:
-                raise PanelError("未知操作")
-            return worker.status()
+        elif route == "/stop":
+            worker.stop()
+        else:
+            raise PanelError("未知操作")
+        return worker.status()
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -205,6 +286,7 @@ def serve():
     with Server(str(socket), worker) as server:
         socket.chmod(0o600)
         try:
+            settings.pending_path().unlink(missing_ok=True)
             try:
                 if settings.load()["autorun"]:
                     worker.start()

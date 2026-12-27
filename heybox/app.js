@@ -4,7 +4,15 @@ const form = $("settings");
 const field = key => form.elements.namedItem(key);
 const secretKeys = new Set(["music_password"]);
 let running = false, busy = false, ready = false, dirty = false;
-let stored = {}, available = {mic: [], speaker: []};
+let saved, revision, current, snapshot, conflict = false;
+let available = {mic: [], speaker: [], network: {}};
+const main = document.querySelector("main");
+const hero = document.querySelector(".hero");
+const editors = Array.from(form.querySelectorAll("dialog"));
+const inputs = () => Array.from(form.querySelectorAll("input, select"));
+const modal = () => editors.find(sheet => sheet.open);
+const powers = [$("toggle"), $("mobileToggle")];
+let generation = 0, clearNotice;
 const removed = new Set();
 
 function addField(parent, title, name, secret = false) {
@@ -41,9 +49,10 @@ function updateModes() {
   const mode = field("dialog").value;
   $("group-chat").hidden = mode !== "model";
   $("gateway").hidden = mode !== "openclaw";
-  $("example").hidden = mode === "off";
-  $("example").textContent = mode === "openclaw" ?
-    "“问助手，为什么天空是蓝色的？”" : "“为什么天空是蓝色的？”";
+
+  $("example").textContent = mode === "off" ? "问答已关闭。仍可使用本地点歌和音量控制。" :
+    mode === "openclaw" ? "说“问助手，为什么天空是蓝色的？”。每轮重新唤醒并以“问助手”开头。" :
+    "例如“为什么天空是蓝色的？”。再次唤醒可追问，说“新对话”可清除本机上下文。";
   for (const key of ["asr","tts"]) {
     const local = field("local_" + key).checked;
     $("api-" + key).hidden = local;
@@ -79,7 +88,7 @@ for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语
   }
   apiFields.append(pair);
   group.append(apiFields);
-  $("providers").append(group);
+  $(key === "chat" ? "providers" : "voiceProviders").append(group);
 }
 addField($("musicSecret"), "密码", "music_password", true);
 addField($("agentSecret"), "独立网关凭据", "agent_key", true);
@@ -88,144 +97,37 @@ async function api(route, data) {
   const options = data === undefined ? {} : {
     method:"POST", headers:{"Content-Type":"application/json","X-HeyBox":"1"}, body:JSON.stringify(data)
   };
-  const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(15000)});
+  const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(route === "save" ? 160000 : 15000)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "操作失败");
   return result;
 }
-function note(text, error = false) {
-  $("notice").textContent = text;
-  $("notice").classList.toggle("error", error);
-}
-function controls() {
-  $("fields").disabled = running || busy || !ready;
-  $("save").disabled = running || busy || !ready;
-  $("toggle").disabled = busy || (!running && (!ready || dirty));
-  $("toggle").textContent = running ? "关闭麦克风" : "开启麦克风";
-  $("ping").disabled = dirty;
-  $("probe").disabled = dirty;
-}
-function markDirty() {
-  dirty = true;
-  $("level").textContent = field("volume").value + "%";
-  note("有未保存的更改");
-  controls();
-}
-form.addEventListener("input", markDirty);
-function state(data) {
-  const wasRunning = running;
-  running = data.running;
-  $("status").textContent = data.state;
-  $("detail").textContent = data.detail;
-  document.body.classList.toggle("live", running);
-  if (running) note("关闭麦克风后可修改设置");
-  else if (wasRunning) note("");
-  controls();
-}
-function devices(selection) {
-  for (const key of ["mic", "speaker"]) {
-    const select = field(key);
-    select.replaceChildren(new Option("系统默认", ""));
-    for (const name of available[key]) select.add(new Option(name,name));
-    if (selection[key] && !available[key].includes(selection[key])) {
-      select.add(new Option(selection[key] + "（未检测到）", selection[key]));
+function note(message = "", error = false) {
+  const target = modal()?.querySelector(".feedback") || $("notice");
+  target.textContent = message;
+  target.hidden = !message;
+  target.classList.toggle("error", error);
+  if (target === $("notice")) {
+    clearTimeout(clearNotice);
+    if (message && !error && !message.endsWith("…")) {
+      clearNotice = setTimeout(() => { target.hidden = true; }, 3200);
     }
-    select.value = selection[key];
   }
 }
-async function refresh() {
-  const selection = {mic:field("mic").value, speaker:field("speaker").value};
-  try {
-    available = await api("devices");
-    devices(selection);
-    $("deviceInfo").textContent = available.mic.length && available.speaker.length ?
-      "" : "没有检测到完整的输入和输出设备，请检查连接或声卡权限。";
-  } catch (e) { $("deviceInfo").textContent = e.message; }
+function describe(key, text, placeholder = false) {
+  const line = $(key + "Value");
+  line.textContent = text;
+  line.classList.toggle("placeholder", placeholder);
 }
-function showWake(presets, active) {
-  $("wake").replaceChildren(...presets.map(word => {
-    const label = document.createElement("label");
-    label.className = "check";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.name = "wake";
-    input.value = word;
-    input.checked = active.includes(word);
-    label.append(input, word);
-    return label;
-  }));
-  const selected = presets.filter(word => active.includes(word));
-  const custom = active.find(word => !presets.includes(word)) || "";
-  $("customWake").value = custom;
-  // The speaker card always reflects saved settings, even during edits.
-  $("word").replaceChildren(...[selected.join(" · "), custom].filter(Boolean).map(line => {
-    const span = document.createElement("span");
-    span.textContent = line;
-    return span;
-  }));
-  $("word").classList.toggle("compact", active.length > 1 || custom.length > 6);
-  $("word").setAttribute("aria-label", "已保存的唤醒词，" + active.join("，"));
-}
-$("wakeGroup").oninput = () => {
-  $("wakeError").textContent = "";
-  $("customWake").removeAttribute("aria-invalid");
-};
-function wakeError(message) {
-  document.querySelector('[data-tab="devices"]').click();
-  $("wakeError").textContent = message;
-  $("customWake").setAttribute("aria-invalid", "true");
-  $("customWake").focus();
-}
-function apply(result) {
-  stored = result.settings;
-  showWake(result.words, stored.wake);
-  devices(stored);
-  for (const [key,value] of Object.entries(stored)) {
-    if (key === "wake") continue;
-    if (field(key).type === "checkbox") field(key).checked = value;
-    else field(key).value = value;
-  }
-  updateModes();
-  $("level").textContent = stored.volume + "%";
-  for (const key of secretKeys) {
-    const saved = result.saved.includes(key);
-    field(key).value = "";
-    field(key).placeholder = saved ? "已保存，留空保留" : "未设置";
-    $("clear-" + key).hidden = !saved;
-  }
-  dirty = false;
-  removed.clear();
-  ready = true;
-  controls();
-}
-async function task(action) {
-  if (busy) return;
-  busy = true;
-  controls();
-  try { await action(); }
-  catch (e) { note(e.message || "操作失败，请刷新重试", true); }
-  finally { busy = false; controls(); }
-}
-for (const tab of document.querySelectorAll("[data-tab]")) {
-  tab.onclick = () => {
-    for (const item of document.querySelectorAll("[data-tab]")) {
-      item.setAttribute("aria-pressed", String(tab === item));
-      $(item.dataset.tab).hidden = tab !== item;
-    }
-  };
-}
-form.onsubmit = event => {
-  event.preventDefault();
-  if (running || busy || !ready) return;
-  const wake = Array.from($("wake").querySelectorAll("input:checked"), input => input.value);
+function wakeList() {
+  const words = Array.from($("wake").querySelectorAll("input:checked"), el => el.value);
   const custom = $("customWake").value.trim();
-  if (custom && !/^[\u4e00-\u9fff]{2,8}$/u.test(custom)) {
-    return wakeError("自定义唤醒词须为 2～8 个汉字，不含空格、数字或标点。");
-  }
-  if (custom && !wake.includes(custom)) wake.push(custom);
-  if (!wake.length) return wakeError("请至少选择一个预设唤醒词，或填写自定义唤醒词。");
-  const data = {wake};
-  for (const key of Object.keys(stored)) {
+  if (custom && !words.includes(custom)) words.push(custom);
+  return words;
+}
+function readForm() {
+  const data = {wake:wakeList()};
+  for (const key of Object.keys(saved.settings)) {
     if (key === "wake") continue;
     const el = field(key);
     data[key] = el.type === "checkbox" ? el.checked : el.type === "range" ? +el.value : el.value.trim();
@@ -233,26 +135,283 @@ form.onsubmit = event => {
   for (const key of secretKeys) {
     if (field(key).value || removed.has(key)) data[key] = field(key).value;
   }
+  return data;
+}
+function changes() {
+  return Object.entries(readForm()).filter(([k,v]) =>
+    JSON.stringify(v) !== JSON.stringify(saved.settings[k])).map(([k]) => k);
+}
+function controls() {
+  $("fields").disabled = !ready || busy;
+  $("refresh").disabled = busy;
+  $("help").disabled = !ready;
+  const edit = modal();
+  for (const sheet of editors) {
+    for (const el of sheet.querySelectorAll("input,select,button")) el.disabled = busy;
+    sheet.querySelector(".commit").disabled = busy || !dirty || conflict;
+  }
+  const disabled = !ready || dirty || busy || conflict;
+  $("ping").disabled = disabled || !saved?.settings.music_username;
+  $("probe").disabled = disabled;
+  $("undo").disabled = busy;
+  $("undo").hidden = $("save").hidden = !dirty;
+  $("undo").textContent = conflict ? "重新载入" : "取消";
+  $("save").disabled = busy || conflict;
+  $("applybar").classList.toggle("draft", dirty);
+  $("mobileToggle").hidden = dirty;
+  for (const btn of powers) {
+    btn.disabled = busy || (!running && (!ready || dirty || conflict));
+    btn.classList.toggle("stop", running);
+    btn.classList.toggle("glass", running);
+    btn.classList.toggle("primary", !running);
+    btn.querySelector("span").textContent = running ? "关闭麦克风" : "开启麦克风";
+  }
+  const keys = dirty ? changes() : [];
+  const restart = keys.some(k => k === "mic" || k === "speaker");
+  const auto = keys.length === 1 && keys[0] === "autorun";
+  const hint = conflict ? "设置已在其他窗口更改" : busy ? "正在应用更改…" :
+    running && restart ? "切换设备会短暂停顿" :
+    running && auto ? "不会中断播放" :
+    running ? "本轮指令后生效" : "有未应用的更改";
+  $("changes").textContent = dirty ? hint : $("active").textContent;
+  if (edit && conflict) note("设置已在其他窗口更改，请关闭并重新载入。", true);
+}
+function summaries() {
+  const c = readForm();
+  describe("wakeSheet", c.wake.join(" · ") || "选择唤醒词");
+  describe("voiceSheet", (c.local_asr ? "本地识别" : "外部识别") + " · " +
+    (c.local_tts ? "本地合成" : "外部合成"));
+  describe("modelSheet", c.dialog === "off" ? "问答已关闭" :
+    c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
+  describe("musicSheet", c.music_username ? "已配置音桥 · OpenSubsonic" : "设置音桥连接", !c.music_username);
+  for (const key of ["mic","speaker","network"]) {
+    const select = field(key);
+    describe(key, select.selectedOptions[0]?.text || "系统默认");
+  }
+  $("level").textContent = c.volume + "%";
+}
+function markDirty() {
+  if (!ready) return;
+  dirty = changes().length > 0;
+  updateModes();
+  summaries();
+  note(modal() && snapshot?.prior ? "应用时也会保存主页上尚未应用的更改。" : "");
+  if (!dirty && conflict && !modal()) return reloadSettings();
+  controls();
+}
+form.addEventListener("input", markDirty);
+form.addEventListener("change", markDirty);
+
+function paint() {
+  if (!current) return;
+  const [phase, gain] = current.state.split(" · ");
+  running = current.running;
+  const failed = !!current.detail || ["未启动","运行中断","连接中断"].includes(phase);
+  const listening = phase === "等待唤醒";
+  const playing = phase === "正在播放音乐";
+  const starting = phase === "正在打开设备";
+  const words = saved?.settings.wake || [];
+  const spoken = words.map(w => "「" + w + "」").join("或");
+  const mode = failed ? "error" : starting ? "pending" : running ? "on" : "off";
+  main.dataset.mode = mode;
+  hero.classList.toggle("playing", !failed && (playing || phase === "正在回答"));
+  $("status").textContent = phase === "连接中断" ? "状态不可用" : failed ? "需要检查" :
+    starting ? "正在准备" : running ? "麦克风已开启" : "麦克风已关闭";
+  const title = phase === "连接中断" ? phase : !running ?
+    (failed ? "启动异常" : "开启语音助手") : phase === "请在提示音后说话" ? "正在聆听" : phase;
+  if ($("active").textContent !== title) $("active").textContent = title;
+  $("helptext").textContent = failed ? (running ? "请查看下方提示" : "检查连接后重试") :
+    !running || listening ? "说" + spoken + "唤醒" :
+    gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
+    phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
+    starting ? "正在连接麦克风和音箱" : "完成后将恢复监听";
+  $("examples").textContent = "说" + spoken + "，听到提示音后再说指令。每次操作都要重新唤醒。";
+  $("detail").textContent = current.detail || "";
+  $("detail").hidden = !current.detail;
+  controls();
+}
+function devices(selection) {
+  for (const key of ["mic","speaker","network"]) {
+    const select = field(key);
+    const net = key === "network";
+    const names = net ? Object.keys(available.network) : available[key];
+    select.replaceChildren(new Option(net ? "自动 · 系统路由" : "系统默认", ""));
+    for (const name of names) select.add(new Option(net ? name + " · " + available.network[name] : name, name));
+    if (selection[key] && !names.includes(selection[key])) {
+      select.add(new Option(selection[key] + "（未检测到）", selection[key]));
+    }
+    select.value = selection[key];
+  }
+}
+function apply(result) {
+  saved = result;
+  revision = result.revision;
+  conflict = dirty = false;
+  const stored = saved.settings;
+  $("wake").replaceChildren(...result.words.map(word => {
+    const label = document.createElement("label");
+    label.className = "check";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("role","switch");
+    input.name = "wake";
+    input.value = word;
+    input.checked = stored.wake.includes(word);
+    label.append(word, input);
+    return label;
+  }));
+  $("customWake").value = stored.wake.find(word => !result.words.includes(word)) || "";
+  devices(stored);
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === "wake") continue;
+    if (field(key).type === "checkbox") field(key).checked = value;
+    else field(key).value = value;
+  }
+  for (const key of secretKeys) {
+    const exists = saved.saved.includes(key);
+    field(key).value = "";
+    field(key).placeholder = exists ? "已保存，留空保留" : "未设置";
+    $("clear-" + key).hidden = !exists;
+  }
+  removed.clear();
+  ready = true;
+  updateModes();
+  summaries();
+  paint();
+}
+async function refreshDevices() {
+  try {
+    const [audio, network] = await Promise.all([api("devices"),api("network")]);
+    available = {...audio,network};
+    devices(readForm());
+    summaries();
+    const missing = !audio.mic.length || !audio.speaker.length;
+    $("deviceInfo").classList.toggle("warning",missing);
+    $("deviceInfo").textContent = missing ? "未检测到完整音频设备，请检查连接或声卡权限" : "唤醒词在本机识别";
+  } catch (e) {
+    $("deviceInfo").textContent = "无法刷新设备，请检查运行环境";
+    $("deviceInfo").classList.add("warning");
+  }
+}
+async function task(action) {
+  if (busy) return;
+  generation++;
+  busy = true;
+  controls();
+  try { await action(); }
+  catch (e) { note(e.message || "操作失败，请刷新重试", true); }
+  finally { busy = false; controls(); }
+}
+function openSheet(sheet) {
+  snapshot = {
+    prior:dirty,
+    fields: inputs().map(el => [el, el.value, el.checked, el.placeholder]),
+    removed:new Set(removed), hidden:[...secretKeys].map(k => [k,$("clear-" + k).hidden])
+  };
+  sheet.showModal();
+  sheet.querySelector(".editor").scrollTop = 0;
+  note(dirty ? "应用时也会保存主页上尚未应用的更改。" : "");
+  controls();
+}
+function cancelSheet(sheet) {
+  if (busy) return;
+  for (const [el, value, checked, placeholder] of snapshot.fields) {
+    if (el.type === "checkbox") el.checked = checked;
+    else el.value = value;
+    if (el.type === "password") el.placeholder = placeholder;
+  }
+  removed.clear();
+  for (const k of snapshot.removed) removed.add(k);
+  for (const [k, hidden] of snapshot.hidden) $("clear-" + k).hidden = hidden;
+  snapshot = null;
+  sheet.close();
+  markDirty();
+}
+for (const button of form.querySelectorAll("[data-sheet]")) {
+  button.onclick = () => openSheet($(button.dataset.sheet));
+}
+for (const sheet of editors) {
+  sheet.oncancel = e => { e.preventDefault(); cancelSheet(sheet); };
+  for (const btn of sheet.querySelectorAll(".dismiss")) btn.onclick = () => cancelSheet(sheet);
+}
+$("help").onclick = () => $("guide").showModal();
+$("guide").querySelector(".dismiss").onclick = () => $("guide").close();
+function reloadSettings() {
+  return task(async () => {
+    apply(await api("settings"));
+    note("已载入最新设置");
+  });
+}
+$("undo").onclick = () => {
+  if (conflict) return reloadSettings();
+  apply(saved);
+  note();
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  if (!dirty || !ready || busy || conflict) return;
+  const data = readForm();
+  const custom = $("customWake").value.trim();
+  if (!data.wake.length || (custom && !/^[\u4e00-\u9fff]{2,8}$/u.test(custom))) {
+    note(!data.wake.length ? "请至少启用一个唤醒词。" : "自定义唤醒词须为 2～8 个汉字。", true);
+    $("customWake").focus();
+    return;
+  }
   task(async () => {
-    apply(await api("save", data));
-    note("设置已保存");
+    note("正在应用更改…");
+    const result = await api("save", {...data, revision});
+    modal()?.close();
+    snapshot = null;
+    apply(result);
+    note("设置已应用");
+    current = await api("state");
+    paint();
   });
 };
-$("refresh").onclick = () => task(refresh);
-$("toggle").onclick = () => task(async () => state(await api(running ? "stop" : "start", {})));
+for (const toggle of powers) {
+  toggle.onclick = () => task(async () => {
+    note();
+    current = await api(running ? "stop" : "start", {});
+    paint();
+  });
+}
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
 $("probe").onclick = () => task(async () => { await api("agent-check", {}); note("已找到语音助手，尚未发起对话"); });
-async function poll() {
-  if (!busy) {
-    try {
-      const result = await api("state");
-      if (!busy) state(result);
-    } catch { $("status").textContent = "连接中断"; }
+async function sync(force = false) {
+  const request = ++generation;
+  const state = await api("state");
+  if (request !== generation || (!force && busy)) return;
+  current = state;
+  if (!saved || force || (state.revision !== revision && !conflict)) {
+    const result = await api("settings");
+    if (request !== generation || (!force && busy)) return;
+    if (dirty || modal()) conflict = result.revision !== revision;
+    else {
+      apply(result);
+      if (!force) note("已同步其他窗口的设置");
+    }
   }
-  setTimeout(poll, 2000);
+  if (conflict && !modal()) note("其他窗口已更改设置。请重新载入后再编辑。", true);
+  paint();
 }
-task(async () => {
-  state(await api("state"));
-  apply(await api("settings"));
-  if (!running) await refresh();
-}).finally(poll);
+async function poll() {
+  if (!busy && !document.hidden) {
+    try { await sync(); }
+    catch {
+      if (!busy) {
+        current = {state:"连接中断", running, detail:"暂时无法读取状态，请检查网关连接。"};
+        paint();
+      }
+    }
+  }
+  setTimeout(poll, 1200);
+}
+function refresh() {
+  return task(async () => {
+    note();
+    await sync(true);
+    if (ready) await refreshDevices();
+  });
+}
+$("refresh").onclick = refresh;
+refresh().finally(poll);

@@ -188,6 +188,12 @@ class Player:
             if self.music_volume.limited:
                 return f"一次最多调高二十，已调到百分之{self.music_volume.level}。"
 
+    def set_volume(self, level):
+        """An explicit panel volume change sets both output levels together."""
+        with self.lock:
+            self.music_volume = Volume(level)
+            self.gain = self.music_volume.gain
+
     def music_level(self):
         with self.lock:
             volume = self.music_volume
@@ -203,8 +209,10 @@ class Player:
                 self.prompt = None
             raise AudioError("音箱输出超时")
 
-    def playback(self):
+    def playback(self, ready=None):
         count = yield b""
+        if ready is not None:
+            ready.set()  # The driver requested its first block, beyond generator priming.
         while True:
             chunk = None
             with self.lock:
@@ -237,10 +245,17 @@ def open_devices(stack: ExitStack, config, recorder, player):
             raise AudioError("找不到已选音频设备，请重新选择")
         return dict(device_id=available[name].get(selected), buffersize_msec=60, backends=BACKENDS)
 
+    output_options, input_options = options("speaker"), options("mic")
     output = stack.enter_context(ma.PlaybackDevice(
-        sample_rate=OUTPUT_RATE, nchannels=2, **options("speaker")))
+        sample_rate=OUTPUT_RATE, nchannels=2, **output_options))
     mic = stack.enter_context(ma.CaptureDevice(
-        sample_rate=RATE, nchannels=1, **options("mic")))
-    for device, callback in ((output, player.playback()), (mic, recorder.capture())):
-        next(callback)
-        device.start(callback)
+        sample_rate=RATE, nchannels=1, **input_options))
+    ready = threading.Event()
+    playback = player.playback(ready)
+    next(playback)
+    output.start(playback)
+    if not ready.wait(timeout=2):
+        raise AudioError("音箱没有请求音频，请检查连接和权限")
+    capture = recorder.capture()
+    next(capture)
+    mic.start(capture)

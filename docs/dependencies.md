@@ -29,6 +29,7 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 
 | 组件 | 用途 | 本次核对的声明及随附文件 |
 | --- | --- | --- |
+| [ios27-design-system](https://github.com/seunghan91/ios27-design-system/tree/a112a1b76f57435ad223d926a948d88e12f4a8e7) | 通过 HeyPlay 面板复用并改编开关、玻璃按钮与悬浮栏样式 | MIT，Copyright (c) 2026 Dcode Labs (Seunghan Kim)。完整许可随包保存在 `app/heybox/LICENSE.ios27.txt` |
 | [hermes-satellite](https://github.com/duaneoca/hermes-satellite/blob/c97cf5b479c872c908a9f4e60d78b901fe24a5db/src/hermes_satellite/core/speech_text.py) 的 make_speakable | 改写为中文朗读前处理，过滤围栏代码、链接地址、部分思考标签和列表符号，限制长度 | MIT，Copyright (c) 2026 Duane Pinkerton。完整声明随代码放在 `app/heybox/hermes-satellite-LICENSE.txt`。没有引入 Hermes 或 OpenClaw 运行时 |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 及 sherpa-onnx-core 2.0.4 | 本地唤醒、识别与合成 | 均声明 Apache-2.0。主轮子附 `sherpa_onnx-2.0.4.dist-info/licenses/LICENSE`，core 的 METADATA 声明该许可，未发现独立 LICENSE |
 | [pypinyin](https://github.com/mozillazg/python-pinyin) 0.56.0 | 本地将自定义中文唤醒词转换成带调声母和韵母序列 | MIT，附 `pypinyin-0.56.0.dist-info/licenses/LICENSE.txt` |
