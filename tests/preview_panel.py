@@ -48,6 +48,9 @@ class Handler(server.Handler):
             return {"matched": True}
         if route == "/model-dialogue":
             return {"matched": True, "first_ms": 2450, "followup_ms": 1810}
+        if route == "/audio-check":
+            return {**dict.fromkeys(server.PROBE_FLAGS, True), "volume": 15,
+                    "capture_ms": 5600, "peak": 1250, "rms": 130, "chat_ms": 2400}
         if route in ("/ping", "/agent-check"):
             return {"ok": True}
         if route == "/preview":

@@ -21,6 +21,10 @@ PREFIX = "/app/heybox"
 ROOT = Path(__file__).parent
 ASSETS = {"": ("index.html", "text/html"), "/": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
+PROBE_NUMBERS = {"volume", "capture_ms", "peak", "rms", "chat_ms"}
+PROBE_FLAGS = {"config_ok", "digital_wake", "digital_question", "devices_opened", "devices_closed",
+               "stimulus_played", "capture_complete", "acoustic_wake", "acoustic_question",
+               "chat_attempted", "chat_ok", "answer_tts", "answer_played"}
 
 
 class PanelError(Exception):
@@ -30,6 +34,8 @@ class PanelError(Exception):
 class Worker:
     def __init__(self):
         self.process = None
+        self.start_timer = None
+        self.probe = None
         self.message = {"state": "麦克风已关闭", "detail": ""}
         self.lock = threading.RLock()
         # Serialize editors without holding the stdout reader's lock during an audio change.
@@ -42,6 +48,9 @@ class Worker:
 
     def status(self):
         with self.lock:
+            if self.probe is not None:
+                return {"running": True, "revision": self.revision, "state": "正在自检",
+                        "detail": "", "testing": True}
             running = self.process is not None and self.process.poll() is None
             return {**self.message, "running": running, "revision": self.revision}
 
@@ -89,6 +98,52 @@ class Worker:
                 self.accepted = accepted
                 self.applied.set()
 
+    def test_audio(self, payload):
+        """Keep the probe isolated from the live worker and all user conversations."""
+        if not self.testing_chat.acquire(blocking=False):
+            raise PanelError("已有测试正在进行")
+        child = None
+        try:
+            with self.edit, self.lock:
+                if payload != {"revision": self.revision} or self.status()["running"]:
+                    raise PanelError("请先关麦，刷新并核对已保存的设备设置")
+                cfg = settings.load()
+                if (not cfg["mic"] or not cfg["speaker"] or cfg["dialog"] != "model"
+                        or not cfg["local_asr"] or not cfg["local_tts"]
+                        or not set(cfg["wake"]).intersection(settings.WORDS)):
+                    raise PanelError("请保存麦克风、音箱、预设唤醒词、内置识别与合成及直连模型")
+                child = subprocess.Popen([sys.executable, "-m", "heybox.probe"],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL)
+                self.probe = child
+            try:
+                result, _ = child.communicate(timeout=95)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.communicate()
+                raise PanelError("自检超时，已停止并释放设备") from None
+            with self.lock:
+                if self.probe is not child:
+                    raise PanelError("自检已停止")
+            if not child.returncode:
+                try:
+                    report = json.loads(result)
+                    if (isinstance(report, dict) and report.keys() == PROBE_FLAGS | PROBE_NUMBERS
+                            and all(type(report[k]) is bool for k in PROBE_FLAGS)
+                            and all(type(report[k]) is int and report[k] >= 0 for k in PROBE_NUMBERS)):
+                        return report
+                except ValueError:
+                    pass
+            raise PanelError("自检未完成，请检查音频设备和模型运行库")
+        finally:
+            with self.lock:
+                if child is not None and self.probe is child:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                    self.probe = None
+            self.testing_chat.release()
+
     def reload(self):
         with self.lock:
             child = self.process
@@ -115,6 +170,8 @@ class Worker:
             raise PanelError("配置格式不正确")
         with self.edit:
             with self.lock:
+                if self.probe is not None:
+                    raise PanelError("自检结束后再修改设置")
                 running = self.status()["running"]
                 if (running or "revision" in data) and data.get("revision") != self.revision:
                     raise PanelError("设置已更新，请刷新后重新编辑")
@@ -161,16 +218,30 @@ class Worker:
                     continue
                 with self.lock:
                     if child is self.process:
+                        self._clear_start_timer()
                         self.message = data
         child.wait()
         with self.lock:
             self._ack(child, False)
             if child is self.process:
+                self._clear_start_timer()
                 if self.message["state"] != "未启动":
                     self.message = {"state": "运行中断", "detail": "请检查音频设备和运行库"}
                 with suppress(OSError, ValueError):
                     child.stdin.close()
                 self.process = None
+
+    def _clear_start_timer(self):
+        if self.start_timer is not None:
+            self.start_timer.cancel()
+            self.start_timer = None
+
+    def _start_expired(self, child):
+        # ALSA may block opening an occupied device before audio callbacks exist.
+        with self.lock:
+            if self.process is child and self.start_timer is not None:
+                self.stop()
+                self.message = {"state": "未启动", "detail": "打开设备超时，请检查声卡占用和连接"}
 
     def start(self):
         with self.lock:
@@ -181,10 +252,19 @@ class Worker:
                                      stderr=subprocess.DEVNULL)
             self.process = child
             self.message = {"state": "正在打开设备", "detail": ""}
+            self._clear_start_timer()
+            self.start_timer = threading.Timer(20, self._start_expired, args=(child,))
+            self.start_timer.daemon = True
+            self.start_timer.start()
             threading.Thread(target=self._watch, args=(child,), daemon=True).start()
 
     def stop(self):
         with self.lock:
+            if self.probe is not None:
+                self.probe.kill()
+                self.probe.wait()
+                self.probe = None
+            self._clear_start_timer()
             child, self.process = self.process, None
             self.message = {"state": "麦克风已关闭", "detail": ""}
             if child is not None:
@@ -287,6 +367,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return {"ok": True}
         if route == "/model-dialogue":
             return worker.test_chat(payload)
+        if route == "/audio-check":
+            return worker.test_audio(payload)
+        if route == "/audio-cancel":
+            with worker.lock:
+                if worker.probe is not None:
+                    worker.stop()
+            return worker.status()
         if route == "/model-check":
             cfg = settings.load()
             if cfg["dialog"] != "model":

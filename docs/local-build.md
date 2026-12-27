@@ -1,10 +1,10 @@
-# HeyBox 1.0.0 · 在本机生成飞牛安装包
+# HeyBox · 在本机生成飞牛安装包
 
-适用于 **Intel / AMD x86_64 飞牛 NAS**。下载[发行页](https://github.com/HeySound/HeyBox/releases/tag/v1.0.0)中的 `HeyBox-1.0.0-x86_64-fnpack-project.tar.gz` 和 `SHA256SUMS`。工程含面板、语音服务、三套 CPU 语音模型和 Linux x86_64 依赖。无需另下其他附件。GitHub 自动生成的 Source code 压缩包仅含源码。
+适用于 **Intel / AMD x86_64 飞牛 NAS**。从[发行页](https://github.com/HeySound/HeyBox/releases)下载同一版本的 `HeyBox-<版本>-x86_64-fnpack-project.tar.gz` 和 `SHA256SUMS`。工程含面板、语音服务、三套 CPU 语音模型和 Linux x86_64 依赖。无需另下其他附件。GitHub 自动生成的 Source code 压缩包仅含源码。
 
 ## 1. 解压与校验
 
-在 macOS 或 Linux 的下载目录执行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
+在 macOS 或 Linux 的下载目录执行。下例使用 1.0.0，其他版本请按下载的文件名修改第一行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
 
 ```sh
 project=HeyBox-1.0.0-x86_64-fnpack-project
@@ -43,4 +43,4 @@ fnpack cert status
 4. 需要问答时切到 AI 模式，配置直连模型。先点「测试两轮问答」验证网络，再试语音。已有旧版 Windows 网关时保持「流式回答」关闭。
 5. 测完请在面板关麦。关闭网页不会关闭麦克风。排查回声时可对比开关 WebRTC 回声消除的效果。
 
-[安装与隐私说明](https://github.com/HeySound/HeyBox/blob/v1.0.0/docs/setup.md) · [Windows 显卡](https://github.com/HeySound/HeyBox/blob/v1.0.0/docs/windows.md) · [第三方组件和对应源码](https://github.com/HeySound/HeyBox/blob/v1.0.0/docs/dependencies.md)
+[安装与隐私说明](https://github.com/HeySound/HeyBox/blob/main/docs/setup.md) · [Windows 显卡](https://github.com/HeySound/HeyBox/blob/main/docs/windows.md) · [第三方组件和对应源码](https://github.com/HeySound/HeyBox/blob/main/docs/dependencies.md)

@@ -59,6 +59,11 @@ class EchoCanceller:
         self.close()
         return frame
 
+    def flush(self):
+        """Drop references for discarded microphone frames, keeping the trained filter."""
+        with self._lock:
+            self._buf.clear()
+
     def close(self):
         with self._lock:
             self._processor = None

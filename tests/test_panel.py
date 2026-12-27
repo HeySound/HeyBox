@@ -1,4 +1,5 @@
 """Exercise the fnOS panel through a private Unix socket. No devices or providers."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -18,6 +20,11 @@ JSON = ("Content-Type", "application/json")
 MARKER = ("X-HeyBox", "1")
 WRITE = (JSON, MARKER, ("Sec-Fetch-Site", "same-origin"))
 CREDS = {name: "stub-" + name for name in settings.SECRETS}
+PROBE = dict(config_ok=True, digital_wake=True, digital_question=True, volume=15,
+             devices_opened=True, devices_closed=True, stimulus_played=True,
+             capture_complete=True, capture_ms=5000, peak=3200, rms=300,
+             acoustic_wake=False, acoustic_question=False, chat_attempted=True,
+             chat_ok=True, chat_ms=1420, answer_tts=True, answer_played=True)
 
 
 class PanelTest(unittest.TestCase):
@@ -165,6 +172,143 @@ class PanelTest(unittest.TestCase):
             result = self.request("/model-dialogue", payload={"revision": cfg["revision"]})
         self.assertTrue(result["matched"])
         self.assertEqual(reply.call_count, 2)
+
+    def prepare_probe(self, **changes):
+        cfg = self.request("/save", payload={"dialog": "model", "mic": "in", "speaker": "out",
+                                             "chat_key": CREDS["chat_key"], **changes})
+        return {"revision": cfg["revision"]}
+
+    def test_audio_probe_requires_admin_current_revision_and_fixed_request(self):
+        old = self.request("/settings")["revision"]
+        current = self.prepare_probe()
+        for route in ("/audio-check", "/audio-cancel"):
+            self.request(route, 404)
+            self.request(route, 403, current, auth=())
+            self.request(route, 403, current, headers=())
+            self.request(route, 403, current, headers=(JSON, MARKER, ("Sec-Fetch-Site", "cross-site")))
+        for invalid in [{}, {"revision": old}, {**current, "prompt": "private-marker"},
+                        {**current, "volume": 100}, {**current, "mic": "private-marker"}]:
+            self.request("/audio-check", 400, invalid)
+        with self.worker.testing_chat:
+            self.request("/audio-check", 400, current)
+        self.spawn.assert_not_called()
+
+    def test_audio_probe_requires_saved_devices_local_speech_and_preset(self):
+        tokens = self.config / "tokens.txt"
+        tokens.write_text("n 0\nǐ 1\nh 2\nǎo 3\nx 4\niǎo 5\nīng 6\nf 7\nēi 8\n")
+        self.enterContext(patch("heybox.wakewords.TOKENS", tokens))
+        for changes in ({"mic": ""}, {"speaker": ""}, {"dialog": "off"}, {"local_asr": False},
+                        {"local_tts": False}, {"wake": ["你好小星"]}):
+            with self.subTest(changes=changes):
+                baseline = {"local_asr": True, "local_tts": True, "wake": settings.WORDS}
+                current = self.prepare_probe(**{**baseline, **changes})
+                self.request("/audio-check", 400, current)
+                self.assertFalse(self.worker.testing_chat.locked())
+        self.spawn.assert_not_called()
+
+    def test_audio_probe_and_cancel_leave_live_assistant_alone(self):
+        current = self.prepare_probe()
+        self.request("/start", payload={})
+        self.request("/audio-check", 400, current)
+        self.assertTrue(self.request("/audio-cancel", payload={})["running"])
+        self.spawn.assert_called_once()
+        self.spawn.return_value.stdin.close.assert_not_called()
+        self.spawn.return_value.kill.assert_not_called()
+        self.request("/stop", payload={})
+
+    def test_audio_probe_isolated_process_reports_aggregates_and_preserves_settings(self):
+        current = self.prepare_probe(volume=62)
+        before = settings.path().read_bytes()
+        child = self.spawn.return_value
+        child.returncode = child.poll.return_value = 0
+        child.communicate.return_value = json.dumps(PROBE).encode(), None
+        self.assertEqual(self.request("/audio-check", payload=current), PROBE)
+        self.spawn.assert_called_once_with([sys.executable, "-m", "heybox.probe"], stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        child.communicate.assert_called_once_with(timeout=95)
+        child.kill.assert_not_called()
+        self.assertFalse(self.request("/state")["running"])
+        self.assertFalse(self.worker.testing_chat.locked())
+        self.assertEqual(settings.path().read_bytes(), before)
+        self.assertEqual(self.request("/settings")["revision"], current["revision"])
+
+    def test_running_probe_excludes_edits_and_other_tests_and_discards_cancelled_result(self):
+        current = self.prepare_probe()
+        before = settings.path().read_bytes()
+        started, released = threading.Event(), threading.Event()
+        child = self.spawn.return_value
+
+        def wait_for_cancel(timeout):
+            started.set()
+            released.wait(2)
+            child.returncode = 0  # A valid but late result still belongs to the cancelled probe.
+            return json.dumps(PROBE).encode(), None
+
+        child.communicate.side_effect = wait_for_cancel
+        child.kill.side_effect = released.set
+        with ThreadPoolExecutor(max_workers=1) as client, patch.object(settings.Models, "reply") as reply:
+            pending = client.submit(self.request, "/audio-check", 400, current)
+            try:
+                self.assertTrue(started.wait(1))
+                state = self.request("/state")
+                self.assertTrue(state["running"] and state["testing"])
+                self.assertEqual(self.request("/start", payload={}), state)
+                self.request("/save", 400, {**current, "volume": 99})
+                self.request("/model-dialogue", 400, current)
+                self.request("/audio-check", 400, current)
+                self.request("/audio-cancel", 403, {}, auth=())
+                child.kill.assert_not_called()
+                self.assertFalse(self.request("/audio-cancel", payload={})["running"])
+            finally:
+                released.set()
+            self.assertIn("停止", pending.result()["error"])
+            reply.assert_not_called()
+        self.spawn.assert_called_once()
+        child.kill.assert_called_once()
+        child.wait.assert_called_once()
+        self.assertFalse(self.worker.testing_chat.locked())
+        self.assertEqual(settings.path().read_bytes(), before)
+        self.assertFalse(settings.pending_path().exists())
+
+    def test_audio_probe_spawn_error_releases_locks_without_changing_settings(self):
+        current = self.prepare_probe()
+        before = settings.path().read_bytes()
+        self.spawn.side_effect = OSError("private-marker")
+        self.request("/audio-check", 500, current)
+        self.assertIsNone(self.worker.probe)
+        self.assertFalse(self.worker.testing_chat.locked())
+        self.assertFalse(self.worker.edit.locked())
+        self.assertEqual(settings.path().read_bytes(), before)
+
+    def test_audio_probe_timeout_reaps_process_and_allows_retry(self):
+        current = self.prepare_probe()
+        child = self.spawn.return_value
+        child.poll.return_value = -9
+        child.communicate.side_effect = [subprocess.TimeoutExpired("private-marker", 95),
+                                         (b"private-marker", None)]
+        self.assertIn("超时", self.request("/audio-check", 400, current)["error"])
+        child.kill.assert_called_once()
+        self.assertEqual(child.communicate.call_count, 2)
+        self.assertFalse(self.request("/state")["running"])
+        child.returncode = child.poll.return_value = 0
+        child.communicate.side_effect = None
+        child.communicate.return_value = json.dumps(PROBE).encode(), None
+        self.assertEqual(self.request("/audio-check", payload=current), PROBE)
+
+    def test_audio_probe_rejects_invalid_or_private_child_output(self):
+        current = self.prepare_probe()
+        child = self.spawn.return_value
+        for payload, exit_code in [(b"private-marker", 0), (PROBE, 1), ({}, 0),
+                                   ({**PROBE, "private-marker": True}, 0),
+                                   ({**PROBE, "peak": "private-marker"}, 0),
+                                   ({**PROBE, "chat_ms": -1}, 0), ({**PROBE, "peak": 1.5}, 0),
+                                   ({**PROBE, "peak": True}, 0), ({**PROBE, "chat_ok": 1}, 0)]:
+            child.returncode = child.poll.return_value = exit_code
+            raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            child.communicate.return_value = raw, None
+            self.request("/audio-check", 400, current)
+            self.assertIsNone(self.worker.probe)
+            self.assertFalse(self.worker.testing_chat.locked())
 
     def test_v1_defaults_rollback_and_websocket_selection(self):
         cfg = self.request("/save", payload={"local_asr": False, "asr_key": CREDS["asr_key"]})

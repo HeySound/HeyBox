@@ -1,10 +1,28 @@
 import unittest
 from unittest.mock import Mock
 import numpy as np
+from heybox.audio import Recorder
 from heybox.echo import EchoCanceller
 
 
 class EchoTests(unittest.TestCase):
+    def test_flushing_microphone_discards_its_old_playback_reference(self):
+        recorder = Recorder()
+        recorder.echo = ec = EchoCanceller()
+        ec._processor = processor = Mock()
+        processor.process.side_effect = lambda near, far: far
+        ec.render(np.full(1920 * 6, 3000, '<i2').tobytes())
+        recorder.pending.extend(bytes(12))
+        recorder.q.put(bytes(640))
+        recorder.flush()
+        self.assertFalse(recorder.pending)
+        self.assertTrue(recorder.q.empty())
+        self.assertIs(ec._processor, processor)
+        ec.render(np.full(1920, 700, '<i2').tobytes())
+        recorder.q.put(bytes(640))
+        self.assertEqual(recorder.frame(), np.full(320, 700, '<i2').tobytes())
+        ec.close()
+
     def test_reference_tracks_blocks_and_never_repeats(self):
         ec = EchoCanceller()
         ec._processor = Mock()

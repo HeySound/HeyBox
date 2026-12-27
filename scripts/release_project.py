@@ -20,7 +20,7 @@ FILES = {
         LICENSE.ios27.txt __init__.py __main__.py agent.py app.css app.js assistant.py
         audio.py cities.txt commands.txt devices.py duplex.py echo.py harness.py
         hermes-satellite-LICENSE.txt index.html keywords.txt local.py models.py music.py
-        network.py online_asr.py server.py settings.py skills.py speech_text.py
+        network.py online_asr.py probe.py server.py settings.py skills.py speech_text.py
         stream_remote.py timers.py volume.py wakewords.py weather.py
     """),
     "app/notices": ("docs/notices", """

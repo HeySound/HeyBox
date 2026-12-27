@@ -57,6 +57,26 @@ class WorkerPipeTest(unittest.TestCase):
         child.reports.write(b'{"applied":true}\n')
         retry.result(timeout=2)
 
+    def test_alsa_start_timeout_kills_only_blocked_worker(self):
+        child = self.child()
+        self.worker.start_timer = Mock()
+        self.worker._start_expired(Mock())
+        self.assertTrue(self.worker.status()["running"])
+        self.worker._start_expired(child)
+        self.assertFalse(self.worker.status()["running"])
+        self.assertTrue(child.stdin.closed)
+        self.assertIn("超时", self.worker.status()["detail"])
+
+    def test_start_timeout_disarmed_by_ready_message(self):
+        child = self.child()
+        timer = self.worker.start_timer = Mock()
+        change = self.begin_reload(child)
+        child.reports.write(b'{"state":"ready","detail":""}\n{"applied":true}\n')
+        change.result(timeout=2)
+        timer.cancel.assert_called_once()
+        self.worker._start_expired(child)
+        self.assertTrue(self.worker.status()["running"])
+
     def test_eof_rejects_pending_change(self):
         child = self.child()
         change = self.begin_reload(child)

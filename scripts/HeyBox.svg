@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="hb-tile" x1=".22" y1="0" x2=".76" y2="1">
+      <stop stop-color="#51d7ff"/>
+      <stop offset=".5" stop-color="#1785fb"/>
+      <stop offset="1" stop-color="#123edd"/>
+    </linearGradient>
+    <linearGradient id="hb-pearl" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".54" stop-color="#dcefff"/>
+      <stop offset="1" stop-color="#add8ff"/>
+    </linearGradient>
+    <linearGradient id="hb-link" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#b9dcff"/>
+      <stop offset=".5" stop-color="#fff"/>
+      <stop offset="1" stop-color="#dfedff"/>
+    </linearGradient>
+    <filter id="hb-shade" x="-25%" y="-35%" width="150%" height="170%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#002d9e" flood-opacity=".32"/>
+    </filter>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="238" fill="url(#hb-tile)"/>
+  <g filter="url(#hb-shade)">
+    <path d="M413 449 Q512 591 611 449 V546 Q512 662 413 546Z" fill="url(#hb-link)"/>
+    <g fill="url(#hb-pearl)">
+      <rect x="248" y="266" width="166" height="492" rx="83"/>
+      <rect x="610" y="266" width="166" height="492" rx="83"/>
+      <circle cx="166" cy="512" r="45"/>
+      <circle cx="858" cy="512" r="45"/>
+    </g>
+    <g fill="#064ac5">
+      <rect x="310" y="357" width="68" height="82" rx="34"/>
+      <rect x="646" y="357" width="68" height="82" rx="34"/>
+    </g>
+  </g>
+</svg>

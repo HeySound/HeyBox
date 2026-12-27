@@ -208,6 +208,16 @@ def run(config, status, requests=None):
                     detail = session.converse(message)
             except (MusicError, ModelError, AudioError) as error:
                 detail, prev = str(error), None
+            # A successful driver start doesn't guarantee input samples. Only
+            # publish readiness after a frame arrives, and keep it for wake.
+            try:
+                frame = session.recorder.frame()
+            except AudioError:
+                if requests is not None and not requests.empty():
+                    continue  # Allow an explicit switch away from a disconnected microphone.
+                raise
+            if requests is not None and not requests.empty():
+                continue
             state = ("音乐已暂停" if player.paused else "正在读取歌曲" if harness.pending is not None
                      else "等待唤醒" if player.song is None else "正在播放音乐")
             state += " · 音乐" + player.music_level()
@@ -218,14 +228,6 @@ def run(config, status, requests=None):
             if (state, notice) != prev:
                 status(state, notice)
                 prev = (state, notice)
-            try:
-                frame = session.recorder.frame()
-            except AudioError:
-                if requests is not None and not requests.empty():
-                    continue  # Allow an explicit switch away from a disconnected microphone.
-                raise
-            if requests is not None and not requests.empty():
-                continue
             if session.wake.feed(frame):
                 detail = session.converse()
                 prev = None

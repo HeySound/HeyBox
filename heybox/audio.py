@@ -108,6 +108,8 @@ class Recorder:
                 self.q.get_nowait()
             except queue.Empty:
                 break
+        if self.echo is not None:
+            self.echo.flush()
 
     def frame(self):
         while len(self.pending) < FRAME * 2:

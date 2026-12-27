@@ -12,10 +12,41 @@
 <main data-mode="off">
 <header>
   <div class="brand">
-    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
-      <defs><linearGradient id="blue" x1="0" y1="0" x2=".15" y2="1"><stop stop-color="#38baff"/><stop offset="1" stop-color="#205be5"/></linearGradient></defs>
-      <rect width="64" height="64" rx="17" fill="url(#blue)"/>
-      <path d="M13 30v4m7.5-11v18M28 16v32m8-24v16m7.5-20v24M51 28v8" stroke="#fff" stroke-width="4.8"/>
+    <svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+      <defs>
+        <linearGradient id="hb-tile" x1=".22" y1="0" x2=".76" y2="1">
+          <stop stop-color="#51d7ff"/>
+          <stop offset=".5" stop-color="#1785fb"/>
+          <stop offset="1" stop-color="#123edd"/>
+        </linearGradient>
+        <linearGradient id="hb-pearl" x2="0" y2="1">
+          <stop stop-color="#fff"/>
+          <stop offset=".54" stop-color="#dcefff"/>
+          <stop offset="1" stop-color="#add8ff"/>
+        </linearGradient>
+        <linearGradient id="hb-link" x1="0" y1="0" x2="0" y2="1">
+          <stop stop-color="#b9dcff"/>
+          <stop offset=".5" stop-color="#fff"/>
+          <stop offset="1" stop-color="#dfedff"/>
+        </linearGradient>
+        <filter id="hb-shade" x="-25%" y="-35%" width="150%" height="170%">
+          <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#002d9e" flood-opacity=".32"/>
+        </filter>
+      </defs>
+      <rect x="32" y="32" width="960" height="960" rx="238" fill="url(#hb-tile)"/>
+      <g filter="url(#hb-shade)">
+        <path d="M413 449 Q512 591 611 449 V546 Q512 662 413 546Z" fill="url(#hb-link)"/>
+        <g fill="url(#hb-pearl)">
+          <rect x="248" y="266" width="166" height="492" rx="83"/>
+          <rect x="610" y="266" width="166" height="492" rx="83"/>
+          <circle cx="166" cy="512" r="45"/>
+          <circle cx="858" cy="512" r="45"/>
+        </g>
+        <g fill="#064ac5">
+          <rect x="310" y="357" width="68" height="82" rx="34"/>
+          <rect x="646" y="357" width="68" height="82" rx="34"/>
+        </g>
+      </g>
     </svg>
     HeyBox
   </div>
@@ -171,7 +202,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.0.0</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.0.1</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -255,6 +286,10 @@
             <button type="button" id="dialogueTest" class="secondary">测试两轮问答</button>
           </div>
           <p>先应用更改。检查目录只查模型名。问答测试会发送两条关于小猫名字的固定消息，无需开麦，付费服务可能计费。</p>
+          <h3>低音量自检</h3>
+          <p>请先选定麦克风和音箱，保存设置并关麦。自检用不超过 15% 的音量播放唤醒词和问题，同步收音约 6 秒，仅在本机内存处理。关麦后只向直连模型发送「为什么天空是蓝色的」，并短播回答，可能计费。即使回录未命中，也会用已验证的合成样本检查问答。</p>
+          <button type="button" id="audioCheck" class="secondary">开始录放和问答自检</button>
+          <button type="button" id="audioCancel" class="secondary" hidden>停止自检</button>
         </div>
         <p id="chatHint" hidden>对话服务会收到问题。更换地址或助手标识请重填密钥。</p>
     </div>

@@ -1,20 +1,32 @@
 #!/bin/sh
-# Generate both fnOS app and launcher icons with ImageMagick 7.
+# Authoring only. Use Node with @resvg/resvg-js@2.6.2 on NODE_PATH.
+# Run scripts/icon.sh --check to compare every rendition without writing files.
 set -eu
-cd "$(dirname "$0")/../fnos"
-mkdir -p app/ui/images
-for size in 64 256; do
-    case "$size" in 64) icon=ICON.PNG ;; 256) icon=ICON_256.PNG ;; esac
-    magick -size 1024x1024 'gradient:#37BEFF-#2155E5' \
-        \( +clone -fill black -colorize 100 -fill white -draw 'roundrectangle 32,32 991,991 220,220' \) \
-        -alpha off -compose CopyOpacity -composite -compose Over \
-        -fill white -stroke none -draw '
-            roundrectangle 177,449 254,574 39,39
-            roundrectangle 295,339 372,684 39,39
-            roundrectangle 413,222 490,801 39,39
-            roundrectangle 531,352 608,671 39,39
-            roundrectangle 649,285 726,738 39,39
-            roundrectangle 767,421 844,602 39,39' \
-        -resize "${size}x${size}" -colorspace sRGB -depth 8 -strip -define png:exclude-chunk=date,time "PNG32:$icon"
-    cp "$icon" "app/ui/images/icon_${size}.png"
-done
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+    ""|--check) ;;
+    *) echo "Usage: scripts/icon.sh [--check]" >&2; exit 2 ;;
+esac
+node - "${1:-}" <<'JS'
+const fs = require('node:fs');
+const { Resvg } = require('@resvg/resvg-js');
+const check = process.argv[2] === '--check';
+const svg = fs.readFileSync('scripts/HeyBox.svg', 'utf8').trim();
+const page = 'heybox/index.html';
+const html = fs.readFileSync(page, 'utf8');
+const mark = /^    <svg class="mark" [^>]*>[\s\S]*?<\/svg>/gm;
+if ((html.match(mark) || []).length !== 1) throw Error('Expected one HeyBox header mark');
+const inline = svg.replace('<svg ', '<svg class="mark" aria-hidden="true" ')
+                  .replace(/^/gm, '    ');
+function update(file, bytes) {
+  if (fs.existsSync(file) && fs.readFileSync(file).equals(bytes)) return;
+  if (check) throw Error('Run scripts/icon.sh to update ' + file);
+  fs.writeFileSync(file, bytes);
+}
+for (const width of [64, 256]) {
+  const image = new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng();
+  update(width === 64 ? 'fnos/ICON.PNG' : 'fnos/ICON_256.PNG', image);
+  update('fnos/app/ui/images/icon_' + width + '.png', image);
+}
+update(page, Buffer.from(html.replace(mark, () => inline)));
+JS

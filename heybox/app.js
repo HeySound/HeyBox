@@ -160,7 +160,8 @@ async function api(route, data) {
   const options = data === undefined ? {} : {
     method:"POST", headers:{"Content-Type":"application/json","X-HeyBox":"1"}, body:JSON.stringify(data)
   };
-  const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 : 15000;
+  const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 :
+    route === "audio-check" ? 103000 : 15000;
   const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(timeout)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "操作失败");
@@ -218,6 +219,8 @@ function controls() {
   $("ping").disabled = disabled || !saved?.settings.music_username;
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
   $("probe").disabled = $("modelCheck").disabled = $("dialogueTest").disabled = disabled;
+  $("audioCheck").disabled = disabled || running;
+  $("audioCancel").disabled = false;
   $("aiTab").disabled = $("basicTab").disabled = !ready || busy || conflict;
   $("undo").disabled = busy;
   $("undo").hidden = $("save").hidden = !dirty;
@@ -230,7 +233,7 @@ function controls() {
     btn.classList.toggle("stop", running);
     btn.classList.toggle("glass", running);
     btn.classList.toggle("primary", !running);
-    btn.querySelector("span").textContent = running ? "关闭麦克风" : "开启麦克风";
+    btn.querySelector("span").textContent = current?.testing ? "停止自检" : running ? "关闭麦克风" : "开启麦克风";
   }
   const keys = dirty ? changes() : [];
   const restart = keys.some(k => k === "mic" || k === "speaker");
@@ -291,7 +294,8 @@ function paint() {
     !running || listening ? "说" + spoken + "唤醒" :
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
-    starting ? "正在连接麦克风和音箱" : saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
+    starting ? "正在连接麦克风和音箱" : current.testing ? "低音量录放和固定问题测试" :
+    saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
   $("examples").textContent = "说" + spoken + "，听到提示音后再说指令。每次操作都要重新唤醒。";
   $("detail").textContent = current.detail || "";
   $("detail").hidden = !current.detail;
@@ -460,6 +464,35 @@ for (const toggle of powers) {
   });
 }
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+$("audioCancel").onclick = async () => {
+  try { await api("audio-cancel", {}); }
+  catch { note("未收到停止确认，请检查设备状态", true); }
+};
+$("audioCheck").onclick = () => task(async () => {
+  $("audioCheck").hidden = true;
+  $("audioCancel").hidden = false;
+  note("正在准备固定语音并临时录放，完成后自动释放设备…");
+  try {
+    const r = await api("audio-check", {revision});
+    if (!r.digital_wake || !r.digital_question)
+      return note("合成样本未通过本地识别。未打开设备或发送问题，请重试。", true);
+    if (!r.devices_opened || !r.devices_closed)
+      return note("设备录放异常，已结束自检。请检查连接和占用情况。未发送问题。", true);
+    const capture = r.capture_complete ? "采集 " + r.capture_ms + " ms，峰值 " + r.peak : "采集未完成";
+    const test = "测试音" + (r.stimulus_played ? "已输出" : "输出失败");
+    const acoustic = r.capture_complete && r.peak < 8 ?
+      "输入接近静音，请检查设备电源、静音键与 USB 接收器" :
+      "麦克风回录" + (r.acoustic_wake ? "唤醒命中" : "唤醒未命中") +
+      (r.acoustic_question ? "、问题匹配" : "、问题未匹配");
+    const answer = r.chat_ok ? "问答 " + (r.chat_ms / 1000).toFixed(2) + " 秒" : "问答未通过";
+    const playback = r.answer_played ? "播报已写入输出设备" : "播报未完成";
+    note([test, capture, acoustic, answer, playback].join("。") + "。请现场确认听感。",
+      !(r.stimulus_played && r.capture_complete && r.acoustic_wake && r.acoustic_question && r.answer_played));
+  } finally {
+    $("audioCheck").hidden = false;
+    $("audioCancel").hidden = true;
+  }
+});
 $("forecast").onclick = () => task(async () => {
   note("正在查询天气…");
   note((await api("weather-check", {})).report);

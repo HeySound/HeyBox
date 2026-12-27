@@ -113,6 +113,26 @@ class LiveAudioTest(unittest.TestCase):
         session.assistant.harness.index = 1
         return session
 
+    def test_start_without_microphone_frames_never_reports_ready(self):
+        self.config["mic"] = "silent"
+        with self.assertRaises(audio.AudioError):
+            assistant.run(self.config, self.status)
+        self.status.assert_not_called()
+        self.assertEqual(self.events, [("open", ("silent", "old")), ("close", ("silent", "old"))])
+
+    def test_first_input_frame_precedes_ready_and_reaches_wake(self):
+        recorder, wake = Mock(), Mock()
+        self.record.side_effect = lambda: recorder
+        self.wake.side_effect = lambda _: wake
+        frame = bytes([1]) * 640
+        recorder.frame.side_effect = [frame, StopIteration]
+        wake.feed.return_value = False
+        self.status.side_effect = lambda *_: recorder.frame.assert_called_once()
+        with self.assertRaises(StopIteration):
+            assistant.run(self.config, self.status)
+        self.status.assert_called_once()
+        wake.feed.assert_called_once_with(frame)
+
     def test_timer_alert_suspends_playback_and_discards_echo_even_if_speech_fails(self):
         session = self.session()
         song = session.player.song
@@ -298,10 +318,10 @@ class LiveAudioTest(unittest.TestCase):
         requests = SimpleQueue()
         ack = Mock()
         recorder, wake = Mock(), Mock()
-        recorder.frame.side_effect = [bytes(640), StopIteration]
+        recorder.frame.side_effect = [bytes(640), bytes(640), StopIteration]
         self.record.side_effect = lambda: recorder
         self.wake.side_effect = lambda _: wake
-        wake.feed.return_value = True
+        wake.feed.side_effect = [True, False]
         self.load.return_value = dict(self.config, volume=65)
 
         def turn(_):
