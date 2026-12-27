@@ -2,10 +2,13 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
+
+import numpy as np
 
 from heybox import audio, builtin_music as builtin, music_check, settings
 from heybox.music import DownloadCancel, Music, MusicError, MusicTimeout, Track
@@ -169,7 +172,6 @@ class MusicCheckTests(unittest.TestCase):
         self.assertEqual(self.cfg["volume"], 35)
 
     def _consume(self, feed):
-        import numpy as np
         pcm = music_check._clip(self.client.download.return_value)
         expected = (np.frombuffer(pcm, dtype="<i2") * 0.1).astype("<i2")
         for index in range(150):
@@ -183,3 +185,147 @@ class MusicCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(MusicError, "找不到"):
                 music_check.check(self.cfg, True)
         self.output.assert_not_called()
+
+    def test_preview_skips_quiet_lead_in_and_keeps_three_second_limit(self):
+        sound = (np.sin(2 * np.pi * 440 * np.arange(16000) / 16000) * 12000).astype("<i2")
+        self.client.download.return_value = audio.wav(bytes(16000 * 2 * 4) + sound.tobytes())
+        chunks = []
+
+        def consume(feed):
+            for _ in range(151):
+                chunks.append(feed.send(960))
+
+        self.output.return_value.__enter__.return_value.start.side_effect = consume
+        with patch.object(audio, "devices", return_value={"speaker": {"test speaker": 42}}):
+            result = music_check.check(self.cfg, True)
+        self.assertTrue(result["played"])
+        self.assertEqual(result["seconds"], 3)
+        self.assertTrue(np.any(np.frombuffer(b"".join(chunks[:-1]), "<i2")))
+        self.assertEqual(chunks[-1], bytes(960 * 4))
+
+    def test_never_plays_inaudible_intro_or_scans_past_twelve_seconds(self):
+        with patch.object(audio, "devices", return_value={"speaker": {"test speaker": 42}}):
+            for signal in (bytes(16000 * 2), b"\x08\x00" * 16000, bytes(13 * 16000 * 2) + b"\x10\x27" * 16000):
+                self.client.download.return_value = audio.wav(signal)
+                self.assertTrue(music_check.check(self.cfg)["decoded"])
+                with self.assertRaisesRegex(MusicError, "音量过低"):
+                    music_check.check(self.cfg, True)
+        self.output.assert_not_called()
+
+    def test_energy_check_counts_either_channel_after_gain_but_not_an_isolated_click(self):
+        for channel in (0, 1):
+            signal = np.zeros((audio.OUTPUT_RATE, 2), dtype="<i2")
+            signal[0, channel] = 32000
+            with self.assertRaises(MusicError):
+                music_check._audible_clip(signal.tobytes(), 10)
+            signal[:, channel] = 1000
+            self.assertTrue(music_check._audible_clip(signal.tobytes(), 10))
+            with self.assertRaises(MusicError):
+                music_check._audible_clip(signal.tobytes(), 1)
+
+
+class ToneTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {"speaker": "USB", "volume": 35}
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(music_check, "_ALSA", self.root))
+        self.enterContext(patch.object(audio, "devices", return_value={
+            "speaker": {"USB": "plughw:CARD=TEST,DEV=1"}}))
+        self.enterContext(patch.object(settings, "music", side_effect=AssertionError))
+        self.enterContext(patch("socket.socket", side_effect=AssertionError))
+        self.enterContext(patch.object(audio.ma, "CaptureDevice", side_effect=AssertionError))
+        self.enterContext(patch.object(music_check, "sleep"))
+        self.which = self.enterContext(patch.object(music_check.shutil, "which", return_value=None))
+        self.run = self.enterContext(patch.object(subprocess, "run"))
+        self.output = self.enterContext(patch.object(audio.ma, "PlaybackDevice"))
+        self.start = self.output.return_value.__enter__.return_value.start
+        self.start.side_effect = self.consume
+
+    def consume(self, feed):
+        blocks = [feed.send(n) for n in (127, 2048, 501, 2880) * 16]
+        self.frames = np.frombuffer(b"".join(blocks), "<i2").reshape(-1, 2)
+
+    def test_tone_device_gain_fades_and_callback_measurements(self):
+        for level in (5, 35):
+            self.config["volume"] = level
+            result = music_check.tone(self.config)
+            output = self.output.call_args.kwargs
+            self.assertTrue(bytes(audio.ma.ffi.buffer(output["device_id"])).startswith(b"plughw:CARD=TEST,DEV=1\0"))
+            self.assertEqual((output["sample_rate"], output["nchannels"]), (48000, 2))
+            self.assertTrue(np.array_equal(self.frames[:, 0], self.frames[:, 1]))
+            self.assertFalse(self.frames[:4800].any() or self.frames[33600:43200].any() or self.frames[72000:].any())
+            peak = int(np.abs(self.frames).max())
+            self.assertAlmostEqual(peak, 28000 * min(15, level) / 100, delta=2)
+            for start in (4800, 43200):
+                self.assertGreater(np.abs(self.frames[start:start + 28800]).max(), peak * 0.95)
+                self.assertLess(np.abs(self.frames[start:start + 300]).max(), peak / 10)
+                self.assertLess(np.abs(self.frames[start + 28500:start + 28800]).max(), peak / 10)
+            self.assertEqual(result, dict(played=True, peak=peak, frames=int(np.count_nonzero(self.frames[:, 0])),
+                                          pcm_active=False, hw_moved=False, mixer_mute=None, mixer_percent=None))
+        self.run.assert_not_called()
+
+    def test_zeroes_at_callback_do_not_report_success(self):
+        original = audio.Player.playback
+
+        def silent(player):
+            feed = original(player)
+            next(feed)
+            frames = yield b""
+            while True:
+                frames = yield bytes(len(feed.send(frames)))
+
+        with patch.object(audio.Player, "playback", silent):
+            result = music_check.tone(self.config)
+        self.assertFalse(result["played"])
+        self.assertEqual((result["frames"], result["peak"]), (0, 0))
+
+    def test_only_observe_selected_running_pcm_and_its_own_pointer(self):
+        pcm = self.root / "TEST" / "pcm1p"
+        status = pcm / "sub0" / "status"
+        other = pcm / "sub1" / "status"
+        status.parent.mkdir(parents=True)
+        other.parent.mkdir()
+        other.write_text("state: RUNNING\nowner_pid: 99999999\nhw_ptr: 12\n")
+        status.write_text("state: PREPARED\nhw_ptr: 11\n")
+        self.assertFalse(music_check.tone(self.config)["pcm_active"])
+        status.write_text(f"state: RUNNING\nowner_pid: {os.getpid()}\nhw_ptr : 3000\n")
+        report = music_check.tone(self.config)
+        self.assertTrue(report["pcm_active"])
+        pointers = {}
+        music_check._observe(pcm, pointers, report)
+        music_check._observe(pcm, pointers, report)
+        self.assertFalse(report["hw_moved"])
+        status.write_text("state: RUNNING\nhw_ptr: 5880\n")
+        music_check._observe(pcm, pointers, report)
+        self.assertTrue(report["hw_moved"])
+
+    def test_read_only_playback_mixer_ignores_capture_and_other_controls(self):
+        self.which.return_value = "/usr/bin/amixer"
+        self.run.return_value.stdout = b"""Simple mixer control 'Mic',0
+  Mono: Playback 0 [0%] [off]
+Simple mixer control 'Speaker',0
+  Front Left: Playback 0 [0%] [off]
+  Front Right: Playback 32 [83%] [-8dB] [on]
+  Front Left: Capture 8 [12%] [off]
+"""
+        result = music_check.tone(self.config)
+        self.assertEqual(self.run.call_args.args[0], ["/usr/bin/amixer", "-c", "TEST", "scontents"])
+        self.assertEqual(self.run.call_args.kwargs["timeout"], 1)
+        self.assertEqual((result["mixer_mute"], result["mixer_percent"]), (False, 83))
+        self.run.return_value.stdout = self.run.return_value.stdout.replace(b"[on]", b"[off]")
+        self.assertTrue(music_check.tone(self.config)["mixer_mute"])
+        for error in (PermissionError("private"), subprocess.TimeoutExpired("amixer", 1)):
+            self.run.side_effect = error
+            result = music_check.tone(self.config)
+            self.assertEqual((result["mixer_mute"], result["mixer_percent"]), (None, None))
+            self.assertTrue(result["played"])
+            self.assertNotIn("private", str(result))
+
+    def test_missing_or_unavailable_output_is_never_substituted(self):
+        for speaker in ("", "not present"):
+            with self.assertRaises(MusicError):
+                music_check.tone(dict(self.config, speaker=speaker))
+        self.output.assert_not_called()
+        self.output.side_effect = OSError("private")
+        with self.assertRaisesRegex(MusicError, "^无法打开试听音箱，请检查设备连接和占用情况$"):
+            music_check.tone(self.config)

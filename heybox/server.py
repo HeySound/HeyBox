@@ -32,6 +32,21 @@ class PanelError(Exception):
     pass
 
 
+def valid_tone_report(data):
+    if not isinstance(data, dict):
+        return False
+    flags = {"played", "pcm_active", "hw_moved"}
+    if data.keys() != flags | {"peak", "frames", "mixer_mute", "mixer_percent"}:
+        return False
+    return (all(type(data[key]) is bool for key in flags)
+            and type(data["peak"]) is int and 0 <= data["peak"] <= 4915
+            and type(data["frames"]) is int and 0 <= data["frames"] <= 76800
+            and (not data["played"] or data["peak"] > 0 and data["frames"] > 0)
+            and (data["mixer_mute"] is None or type(data["mixer_mute"]) is bool)
+            and (data["mixer_percent"] is None
+                 or type(data["mixer_percent"]) is int and 0 <= data["mixer_percent"] <= 100))
+
+
 class Worker:
     def __init__(self):
         self.process = None
@@ -70,9 +85,11 @@ class Worker:
                 if self.status()["running"]:
                     raise PanelError("请先关闭麦克风并结束自检，再更改音乐绑定")
                 return builtin_music.manage(operation, payload)
-            if operation != "check" or not isinstance(payload, dict) or payload.keys() - {"play", "speaker"}:
+            tone = operation == "tone"
+            if (not isinstance(payload, dict) or operation not in ("tone", "check")
+                    or (payload.keys() != {"speaker"} if tone else bool(payload.keys() - {"play", "speaker"}))):
                 raise PanelError("音乐请求参数无效")
-            play = payload.get("play", False)
+            play = tone or payload.get("play", False)
             if type(play) is not bool or ("speaker" in payload and not play):
                 raise PanelError("试听参数无效")
             cmd = [sys.executable, "-m", "heybox.music_check"]
@@ -83,11 +100,13 @@ class Worker:
                 speaker = payload.get("speaker", settings.load()["speaker"])
                 if not isinstance(speaker, str) or not speaker or len(speaker) > 512 or not speaker.isprintable():
                     raise PanelError("请先选择试听音箱")
-                cmd.append("--preview")
+                cmd.append("--tone" if tone else "--preview")
             try:
                 child = subprocess.run(cmd, input=speaker.encode(), stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, timeout=65)
+                                       stderr=subprocess.DEVNULL, timeout=12 if tone else 65)
             except subprocess.TimeoutExpired:
+                if tone:
+                    raise PanelError("提示音测试超时，已停止输出") from None
                 raise PanelError("曲库检查超时，请稍后再试") from None
             if not child.returncode:
                 try:
@@ -95,6 +114,10 @@ class Worker:
                     flags = {"found", "searched", "decoded", "played"}
                     if isinstance(result, dict) and result.keys() == {"error"} and isinstance(result["error"], str):
                         raise PanelError(result["error"])
+                    if tone:
+                        if valid_tone_report(result):
+                            return result
+                        raise PanelError("提示音测试未返回有效的输出状态")
                     if (isinstance(result, dict) and result.keys() in (flags | {"seconds"}, flags | {"seconds", "retried"})
                             and type(result.get("retried", False)) is bool
                             and all(type(result[k]) is bool for k in flags)
@@ -103,6 +126,8 @@ class Worker:
                         return result
                 except (ValueError, TypeError, RecursionError):
                     pass
+            if tone:
+                raise PanelError("提示音测试未完成，请检查音箱连接、占用和播放权限")
             raise PanelError("曲库检查未完成，请检查音乐服务和解码环境")
         finally:
             self.edit.release()
@@ -412,7 +437,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def action(self, route, payload):
         worker = self.server.worker
-        if route in ("/music-status", "/music-certificate", "/music-bind", "/music-unbind", "/music-check"):
+        if route in ("/music-status", "/music-certificate", "/music-bind", "/music-unbind", "/music-check", "/music-tone"):
             return worker.music_action(route.removeprefix("/music-"), payload)
         if route == "/weather-check":
             cfg = settings.load()

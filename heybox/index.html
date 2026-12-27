@@ -202,7 +202,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.1</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.2</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -342,9 +342,15 @@
           <button type="button" id="ping" class="secondary">测试已保存的连接</button>
           <button type="button" id="musicCheck" class="secondary">检查曲库与解码</button>
         </div>
-        <p>关麦后可用不超过 10% 的音量试听，音箱会出声。试听选择不改变日常输出。</p>
+      </div>
+      <div class="music-tests">
+        <h3>检查音箱</h3>
+        <p>关麦后可试听，不改变日常输出。提示音连响两声，音量最高 15%，无需绑定曲库。音乐试听最高 10%。</p>
         <label>试听音箱<select id="previewSpeaker"></select></label>
-        <button type="button" id="musicPreview" class="secondary">有声试听 3 秒</button>
+        <div class="music-buttons">
+          <button type="button" id="speakerTone" class="secondary" disabled>播放两声提示音</button>
+          <button type="button" id="musicPreview" class="secondary">音乐试听 3 秒</button>
+        </div>
       </div>
     </div>
     <div class="dialog-actions">

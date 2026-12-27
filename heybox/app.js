@@ -173,9 +173,13 @@ async function api(route, data) {
 }
 function note(message = "", error = false) {
   const target = (binding.open ? binding : modal())?.querySelector(".feedback") || $("notice");
+  // Keep the last row of output controls visible as the status footer grows.
+  const editor = target.closest("#musicSheet")?.querySelector(".editor");
+  const atEnd = editor && editor.scrollHeight - editor.clientHeight - editor.scrollTop <= 2;
   target.textContent = message;
   target.hidden = !message;
   target.classList.toggle("error", error);
+  if (atEnd) editor.scrollTop = editor.scrollHeight;
   if (target === $("notice")) {
     clearTimeout(clearNotice);
     if (message && !error && !message.endsWith("…")) {
@@ -494,6 +498,7 @@ function musicControls(disabled) {
   const unavailable = disabled || (builtin ? !musicBound : !saved?.settings.music_username);
   $("ping").disabled = $("musicCheck").disabled = unavailable;
   $("musicPreview").disabled = unavailable || locked || !$("previewSpeaker").value;
+  $("speakerTone").disabled = locked || dirty || !$("previewSpeaker").value;
   $("previewSpeaker").disabled = locked;
   $("musicTestHint").textContent = dirty ? "先应用更改，再打开本页测试已保存的连接。" :
     "检查曲库会读取并解码一小段音乐，不会出声。";
@@ -627,6 +632,17 @@ function checkMusic(play) {
 }
 $("musicCheck").onclick = () => checkMusic(false);
 $("musicPreview").onclick = () => checkMusic(true);
+$("speakerTone").onclick = () => task(async () => {
+  const speaker = $("previewSpeaker").value;
+  if (!speaker || running || dirty) return;
+  note("正在播放两声提示音…");
+  const r = await api("music-tone", {speaker});
+  const path = r.hw_moved ? "声卡播放指针已前进" : r.pcm_active ? "声卡已启动，未确认指针前进" : "未确认声卡运行";
+  const mixer = r.mixer_mute === true ? "硬件已静音" : r.mixer_percent !== null ?
+    "硬件音量 " + r.mixer_percent + "%" : r.mixer_mute === false ? "播放开关已开" : "无法读取混音器";
+  const result = r.played ? "已送出两声提示音" : "未能完整送出提示音";
+  note(result + "，峰值 " + r.peak + "。" + path + "，" + mixer + "。", !r.played || r.mixer_mute || r.mixer_percent === 0);
+});
 $("audioCancel").onclick = async () => {
   try { await api("audio-cancel", {}); }
   catch { note("未收到停止确认，请检查设备状态", true); }

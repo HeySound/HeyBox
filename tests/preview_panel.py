@@ -30,6 +30,11 @@ class Preview(server.Worker):
             self.bound = operation == "bind"
         if operation in ("status", "bind", "unbind"):
             return {"bound": self.bound}
+        if operation == "tone":
+            if self.active or payload.get("speaker") not in DEVICES["speaker"]:
+                raise server.PanelError("请先关闭麦克风并选择试听音箱")
+            return dict(played=True, peak=3200, frames=48000, pcm_active=True, hw_moved=True,
+                        mixer_mute=False, mixer_percent=40)
         if operation == "check":
             play = payload.get("play", False)
             if type(play) is not bool:

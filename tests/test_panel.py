@@ -114,6 +114,48 @@ class PanelTest(unittest.TestCase):
         self.devices.return_value.stdout = b'{"song":"private-marker"}'
         self.request("/music-check", 400, {})
 
+    def test_speaker_tone_is_explicit_local_and_ephemeral(self):
+        args = {"speaker": "临时音箱"}
+        self.request("/music-tone", 403, args, auth=())
+        self.request("/music-tone", 403, args, headers=(JSON, MARKER, ("Sec-Fetch-Site", "cross-site")))
+        for bad in ({}, {"speaker": ""}, {"speaker": None}, {"speaker": "x\ny"},
+                    {**args, "play": False}, {**args, "volume": 99}):
+            self.request("/music-tone", 400, bad)
+        with patch.object(self.worker, "process", self.spawn.return_value):
+            self.request("/music-tone", 400, args)
+        with patch.object(self.worker, "probe", self.spawn.return_value):
+            self.request("/music-tone", 400, args)
+        with self.worker.edit:
+            self.request("/music-tone", 400, args)
+        self.devices.assert_not_called()
+        result = dict(played=True, peak=4200, frames=57063, pcm_active=True,
+                      hw_moved=True, mixer_mute=None, mixer_percent=None)
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(result).encode()
+        self.assertEqual(self.request("/music-tone", payload=args), result)
+        self.assertEqual(self.devices.call_args.args[0][1:], ["-m", "heybox.music_check", "--tone"])
+        self.assertEqual(self.devices.call_args.kwargs["input"], args["speaker"].encode())
+        self.assertEqual(self.devices.call_args.kwargs["timeout"], 12)
+        self.assertFalse(settings.path().exists())
+        self.music.assert_not_called()
+
+    def test_speaker_tone_rejects_invalid_reports_and_stops_on_timeout(self):
+        result = dict(played=True, peak=4200, frames=57063, pcm_active=True,
+                      hw_moved=True, mixer_mute=False, mixer_percent=50)
+        args = {"speaker": "USB"}
+        self.devices.return_value.returncode = 0
+        for bad in (dict(peak=0), dict(peak=4916), dict(frames=0), dict(frames=76801),
+                    dict(played=1), dict(hw_moved="private-marker"), dict(mixer_percent=-1),
+                    dict(mixer_percent=True), dict(mixer_mute=1), dict(extra="private-marker")):
+            self.devices.return_value.stdout = json.dumps({**result, **bad}).encode()
+            self.request("/music-tone", 400, args)
+        self.devices.return_value.stdout = b'{"played":true}'
+        self.request("/music-tone", 400, args)
+        self.devices.side_effect = subprocess.TimeoutExpired("private-marker", 12)
+        self.request("/music-tone", 400, args)
+        self.assertFalse(self.worker.edit.locked())
+        self.music.assert_not_called()
+
     def test_basic_is_default_and_preserves_service_settings(self):
         self.assertEqual(self.request("/settings")["settings"]["dialog"], "off")
         self.request("/save", payload={"dialog": "model", "chat_key": CREDS["chat_key"]})
