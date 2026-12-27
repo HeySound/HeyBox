@@ -133,7 +133,8 @@ async function api(route, data) {
   const options = data === undefined ? {} : {
     method:"POST", headers:{"Content-Type":"application/json","X-HeyBox":"1"}, body:JSON.stringify(data)
   };
-  const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(route === "save" ? 160000 : 15000)});
+  const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 : 15000;
+  const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(timeout)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "操作失败");
   return result;
@@ -189,7 +190,7 @@ function controls() {
   const disabled = !ready || dirty || busy || conflict;
   $("ping").disabled = disabled || !saved?.settings.music_username;
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
-  $("probe").disabled = $("modelCheck").disabled = disabled;
+  $("probe").disabled = $("modelCheck").disabled = $("dialogueTest").disabled = disabled;
   $("aiTab").disabled = $("basicTab").disabled = !ready || busy || conflict;
   $("undo").disabled = busy;
   $("undo").hidden = $("save").hidden = !dirty;
@@ -440,6 +441,13 @@ $("modelCheck").onclick = () => task(async () => {
   note("正在检查模型目录…");
   const answer = await api("model-check", {});
   note(answer.matched ? "已找到模型，尚未发起对话" : "服务可达，但目录未列出当前模型。请核对模型名。", !answer.matched);
+});
+$("dialogueTest").onclick = () => task(async () => {
+  note("正在测试问答和追问，首次加载可能较慢…");
+  const result = await api("model-dialogue", {revision});
+  const seconds = ms => (ms / 1000).toFixed(2) + " 秒";
+  const verdict = result.matched ? "追问答对了猫名“栗子”" : "收到两次回复，追问未按要求只答猫名";
+  note(verdict + "。首轮 " + seconds(result.first_ms) + "，追问 " + seconds(result.followup_ms) + "。", !result.matched);
 });
 $("probe").onclick = () => task(async () => { await api("agent-check", {}); note("已找到语音助手，尚未发起对话"); });
 async function sync(force = false) {

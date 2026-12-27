@@ -4,8 +4,10 @@ import io
 import json
 from queue import SimpleQueue
 import select
+import socket
 import subprocess
 import sys
+import threading
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -241,6 +243,55 @@ class LiveAudioTest(unittest.TestCase):
         ack.assert_called_once_with(False)
         self.assertEqual(self.open.call_count, 3)
         self.assertEqual([c.args[1]["speaker"] for c in self.open.call_args_list], ["old", "denied", "old"])
+
+    def test_download_survives_device_and_dialog_handover(self):
+        session = self.session()
+        previous = session.assistant.harness
+        previous.order, previous.index = "normal", 0
+        session.player.stop()
+        session.player.finished.set()
+        previous.advance(Mock())
+        pending = previous.pending
+        self.load.return_value = dict(self.config, mic="new", dialog="off")
+        self.assertTrue(session.reload())
+        self.assertIsNone(previous.pending)
+        self.assertIs(session.assistant.harness.pending, pending)
+        pending.token.check()
+        session.assistant.harness.handle("停止音乐")
+        with self.assertRaises(assistant.MusicError):
+            pending.token.check()
+
+    def test_audio_error_cancels_download_before_executor_shutdown(self):
+        session = self.session()
+        harness = session.assistant.harness
+        harness.order, harness.index = "normal", 0
+        session.player.stop()
+        session.player.finished.set()
+        client, peer = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(peer.close)
+        peer.settimeout(3)
+        started, disconnected = threading.Event(), threading.Event()
+
+        def download(track, *, cancel):
+            cancel.attach(client)
+            try:
+                started.set()
+                if not peer.recv(1):
+                    disconnected.set()
+            finally:
+                cancel.release()
+
+        def fail():
+            self.assertTrue(started.wait(2))
+            raise audio.AudioError("设备已断开")
+
+        harness.music.download.side_effect = download
+        session.recorder.frame.side_effect = fail
+        with patch.object(assistant, "LiveAudio", return_value=session), self.assertRaises(audio.AudioError):
+            assistant.run(self.config, self.status)
+        self.assertTrue(disconnected.is_set())
+        self.assertIsNone(harness.pending)
 
     def test_command_in_progress_finishes_before_reload(self):
         requests = SimpleQueue()

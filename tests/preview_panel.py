@@ -46,6 +46,8 @@ class Handler(server.Handler):
             return {"report": settings.load()["weather_city"] + "今天多云。"}
         if route == "/model-check":
             return {"matched": True}
+        if route == "/model-dialogue":
+            return {"matched": True, "first_ms": 2450, "followup_ms": 1810}
         if route in ("/ping", "/agent-check"):
             return {"ok": True}
         if route == "/preview":

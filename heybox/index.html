@@ -171,7 +171,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 0.5.1</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 0.6.0</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -242,8 +242,11 @@
         <div id="providers"></div>
         <p id="basicHint">试试“现在几点”“今天星期几”“你会做什么”。基础模式不向对话模型或助手发送问题。识别与合成可单独选择本地或外部服务。</p>
         <div id="modelCheckGroup" hidden>
-          <button type="button" id="modelCheck" class="secondary">检查已保存的模型</button>
-          <p>只查询模型目录，不发送对话。请先应用更改再检查。</p>
+          <div class="model-tests">
+            <button type="button" id="modelCheck" class="secondary">检查模型目录</button>
+            <button type="button" id="dialogueTest" class="secondary">测试两轮问答</button>
+          </div>
+          <p>先应用更改。检查目录只查模型名。问答测试会发送两条关于小猫名字的固定消息，无需开麦，付费服务可能计费。</p>
         </div>
         <p id="chatHint" hidden>对话服务会收到问题。更换地址或助手标识请重填密钥。</p>
     </div>

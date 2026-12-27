@@ -1,6 +1,8 @@
 """Exercise the protocol on loopback with synthetic metadata and bytes only."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import http.client
 import json
 import os
 import threading
@@ -9,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 from urllib.parse import parse_qsl
 
-from heybox.music import Music, MusicError, Track
+from heybox.music import DownloadCancel, Music, MusicError, Track
 
 
 def reply(status="ok", **fields):
@@ -189,6 +191,69 @@ class MusicTests(unittest.TestCase):
             with self.assertRaises(MusicError) as error:
                 self.music.ping()
             self.assertNotIn("test-only", str(error.exception))
+
+    def test_cancel_wakes_header_and_body_reads_and_releases_worker(self):
+        original_read = http.client.HTTPResponse.read
+
+        def read(response, *args):
+            # getresponse() has already dropped the HTTP/1.0 socket here.
+            reading.set()
+            return original_read(response, *args)
+
+        def stall(handler):
+            handler.rfile.read(int(handler.headers["Content-Length"]))
+            if stage == "headers":
+                reading.set()
+            else:
+                handler.send_response(200)
+                handler.send_header("Content-Type", "audio/mpeg")
+                if stage == "fixed":
+                    handler.send_header("Content-Length", "100")
+                handler.end_headers()
+                handler.wfile.write(b"incomplete")
+            handler.connection.settimeout(3)
+            try:
+                if not handler.connection.recv(1):
+                    closed.set()
+            except ConnectionResetError:
+                closed.set()
+            except TimeoutError:
+                pass
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for stage in ("headers", "fixed", "until-eof"):
+                with self.subTest(stage=stage):
+                    token, reading, closed = DownloadCancel(), threading.Event(), threading.Event()
+                    with patch.object(Bridge, "do_POST", stall), patch.object(http.client.HTTPResponse, "read", read):
+                        future = pool.submit(self.music.download, self.track, cancel=token)
+                        try:
+                            self.assertTrue(reading.wait(2))
+                        finally:
+                            token.cancel()
+                        with self.assertRaisesRegex(MusicError, "取消"):
+                            future.result(timeout=1)
+                        self.assertTrue(closed.wait(1))
+                    token.cancel()  # Safe after the worker has closed its copy.
+                    self.server.replies.append((200, "audio/mpeg", b"next"))
+                    fresh = pool.submit(self.music.download, self.track, cancel=DownloadCancel())
+                    self.assertEqual(fresh.result(timeout=2), b"next")
+
+    def test_cancel_before_or_during_connect_never_posts_credentials(self):
+        token = DownloadCancel()
+        token.cancel()
+        with patch("heybox.music.outbound.target") as target, self.assertRaisesRegex(MusicError, "取消"):
+            self.music.download(self.track, cancel=token)
+        target.assert_not_called()
+        token = DownloadCancel()
+        original_connect = http.client.HTTPConnection.connect
+
+        def connect(conn):
+            original_connect(conn)
+            token.cancel()
+
+        with patch.object(http.client.HTTPConnection, "connect", connect), self.assertRaisesRegex(MusicError, "取消"):
+            self.music.download(self.track, cancel=token)
+        self.assertEqual(self.server.calls, [])
 
     def test_url_boundaries(self):
         for url in ("http://nas.test", "http://192.169.1.2", "ftp://localhost",

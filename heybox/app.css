@@ -216,6 +216,8 @@ dialog{width:min(calc(100% - 30px),480px)}
 .secret label{flex:1;min-width:0}
 .secret button,.discard{color:var(--accent)}
 .editor .secondary{color:var(--accent);background:var(--hero)}
+.model-tests{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.model-tests button{flex:1 1 120px;min-height:44px;padding-inline:6px}
 .editor .provider h3{font-size:15px}
 #group-chat h3{display:none}
 .editor #wake{padding:5px 15px;border-radius:18px;background:var(--paper)}

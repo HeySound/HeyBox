@@ -87,6 +87,8 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(result, {"report": "广州今天晴。"})
             weather.assert_called_once_with("广州", "")
             self.request("/save", payload={"weather_city": ""})
+            self.assertNotIn("weather_city", json.loads(settings.path().read_bytes()))
+            self.assertEqual(settings.load()["weather_city"], "")
             self.request("/weather-check", 400, {})
         self.spawn.assert_not_called()
 
@@ -114,6 +116,48 @@ class PanelTest(unittest.TestCase):
             self.request("/model-check", 400, {})
             lookup.assert_not_called()
             post.assert_not_called()
+
+    def test_dialogue_test_requires_current_direct_model_and_admin(self):
+        with patch.object(settings.Models, "reply") as reply:
+            revision = self.request("/settings")["revision"]
+            self.request("/model-dialogue", 400, {"revision": revision})
+            config = self.request("/save", payload={"dialog": "model"})
+            self.request("/model-dialogue", 400, {"revision": revision})
+            current = {"revision": config["revision"]}
+            self.request("/model-dialogue", 403, current, auth=())
+            self.request("/model-dialogue", 403, current, headers=())
+            self.request("/model-dialogue", 400, {**current, "prompt": "private-marker"})
+            with self.worker.testing_chat:
+                self.request("/model-dialogue", 400, current)
+            reply.assert_not_called()
+
+    def test_dialogue_test_uses_isolated_history_and_reports_only_timings_and_match(self):
+        cfg = self.request("/save", payload={"dialog": "model", "chat_key": CREDS["chat_key"]})
+        def response(text):
+            return json.dumps({"choices": [{"message": {"content": text}}]}).encode()
+        for answer, matched in [("栗子。", True), ("private-marker", False)]:
+            with patch.object(settings.Endpoint, "post", side_effect=[response("记住了"), response(answer)]) as post:
+                result = self.request("/model-dialogue", payload={"revision": cfg["revision"]})
+                self.assertEqual(set(result), {"first_ms", "followup_ms", "matched"})
+                self.assertIs(result["matched"], matched)
+                first, second = (json.loads(c.args[2])["messages"] for c in post.call_args_list)
+                self.assertEqual(len(first), 2)
+                self.assertIn("栗子", first[1]["content"])
+                self.assertEqual(second[:-2], first)
+                self.assertEqual(second[-2], {"role": "assistant", "content": "记住了"})
+                self.assertNotIn("栗子", second[-1]["content"])
+        self.assertEqual(self.request("/settings"), cfg)
+        self.spawn.assert_not_called()
+
+    def test_dialogue_test_releases_lock_on_error_and_stops_after_changes(self):
+        cfg = self.request("/save", payload={"dialog": "model"})
+        data = {"revision": cfg["revision"]}
+        with patch.object(settings.Endpoint, "post", return_value=b'invalid'):
+            self.request("/model-dialogue", 400, data)
+        with patch.object(settings.Models, "reply", side_effect=lambda _: self.worker.update({"dialog": "off"})) as reply:
+            self.request("/model-dialogue", 400, data)
+            self.assertEqual(reply.call_count, 1)
+        self.assertFalse(self.worker.testing_chat.locked())
 
     def test_require_single_admin_identity(self):
         self.assertEqual(self.request("/health", auth=()), b"ok")

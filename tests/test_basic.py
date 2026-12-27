@@ -41,7 +41,8 @@ class LocalSpeakerTest(unittest.TestCase):
         f = self.executor.submit.return_value = Future()
         f.set_running_or_notify_cancel()
         self.speaker.advance(self.executor)
-        self.executor.submit.assert_called_with(self.music.download, self.tracks[index])
+        self.executor.submit.assert_called_with(self.music.download, self.tracks[index],
+                                                cancel=self.speaker.pending.token)
         return f
 
     def test_complete_commands_only(self):
@@ -73,7 +74,10 @@ class LocalSpeakerTest(unittest.TestCase):
             self.say("播放我的收藏")
             self.say("半小时后停歌")
             f = self.pending(1)
+            token = self.speaker.pending.token
             self.say(command)
+            with self.assertRaisesRegex(MusicError, "取消"):
+                token.check()
             f.set_result(self.data)
             self.speaker.advance(self.executor)
             self.assertIsNone(self.player.song, command)
@@ -99,10 +103,14 @@ class LocalSpeakerTest(unittest.TestCase):
     def test_pause_during_fetch_then_loop_and_repeat(self):
         self.say("播放我的收藏")
         f = self.pending(1)
+        self.assertEqual(self.say("当前播放状态"), "正在读取歌曲。")
         self.say("暂停音乐")
+        self.assertEqual(self.say("音乐暂停了吗"), "音乐已暂停。")
+        self.speaker.pending.token.check()
         f.set_result(self.data)
         self.speaker.advance(self.executor)
         self.assertIsNone(self.player.song)
+        self.assertEqual(self.say("播放状态"), "音乐已暂停。")
         self.say("继续播放")
         self.speaker.advance(self.executor)
         self.assertEqual(self.speaker.index, 1)
@@ -128,9 +136,13 @@ class LocalSpeakerTest(unittest.TestCase):
     def test_reload_uses_new_network_and_separates_libraries(self):
         self.say("播放我的收藏")
         f = self.pending(1)
+        old_token = self.speaker.pending.token
         self.say("暂停音乐")
         new = self.new_speaker()
         new.inherit(self.speaker, same_library=True, same_network=False)
+        with self.assertRaisesRegex(MusicError, "取消"):
+            old_token.check()
+        self.assertEqual(new.handle("播放状态"), "音乐已暂停。")
         f.set_result(self.data)
         new.handle("继续播放")
         self.executor.submit.return_value = Future()
@@ -138,9 +150,34 @@ class LocalSpeakerTest(unittest.TestCase):
         self.assertEqual(self.executor.submit.call_count, 2)
         self.assertIsNone(self.player.song)
         newer = self.new_speaker()
+        token = new.pending.token
         newer.inherit(new, same_library=False, same_network=True)
+        with self.assertRaisesRegex(MusicError, "取消"):
+            token.check()
         self.assertFalse(newer.tracks)
         self.assertTrue(self.executor.submit.return_value.cancelled())
+
+    def test_turn_or_playlist_change_retires_previous_download_first(self):
+        self.say("播放我的收藏")
+        self.pending(1)
+        token = self.speaker.pending.token
+
+        def search(_):
+            with self.assertRaisesRegex(MusicError, "取消"):
+                token.check()
+            return []
+
+        self.music.search.side_effect = search
+        with self.assertRaisesRegex(MusicError, "没有找到"):
+            self.say("播放不存在的歌")
+        self.assertTrue(self.player.finished.is_set())
+        self.executor.submit.return_value = Future()
+        self.speaker.advance(self.executor)
+        token = self.speaker.pending.token
+        self.say("单曲循环")
+        with self.assertRaisesRegex(MusicError, "取消"):
+            token.check()
+        self.assertTrue(self.player.finished.is_set())
 
     def test_stop_timer_works_while_paused_after_reload(self):
         self.say("播放我的收藏")

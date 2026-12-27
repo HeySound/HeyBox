@@ -28,6 +28,14 @@ class HarnessTest(unittest.TestCase):
         config = {**settings.DEFAULTS, "dialog": mode, "music_username": "stub"}
         return assistant.Assistant(config, self.player, Mock())
 
+    def test_question_with_ambiguous_play_prefix_stays_out_of_music_search(self):
+        speaker = self.speaker("model").harness
+        for question in ("放一下手机会缓解眼疲劳吗", "请放一下手机会怎么样？"):
+            self.assertEqual(speaker.handle(question), "这是回答")
+            self.models.reply.assert_called_with(question)
+        self.music.search.assert_not_called()
+        self.assertEqual(harness.intent("放一下测试歌曲"), ("play", "测试歌曲"))
+
     def test_music_gain_mute_and_pause_keep_decoder_position(self):
         speaker = self.speaker("off")
         speaker.execute("播放测试歌曲")

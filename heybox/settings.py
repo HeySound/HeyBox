@@ -112,7 +112,11 @@ def save(config, *, candidate=False):
     dest = pending_path() if candidate else path()
     with NamedTemporaryFile(dir=dest.parent, mode="w", encoding="utf-8", delete=False) as tmp:
         try:
-            json.dump(config, tmp, ensure_ascii=False)
+            # A cleared weather setting should still be readable by the 0.5.1 package.
+            stored = dict(config)
+            if not stored.get("weather_city"):
+                stored.pop("weather_city", None)
+            json.dump(stored, tmp, ensure_ascii=False)
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(tmp.name, dest)

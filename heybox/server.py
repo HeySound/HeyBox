@@ -10,6 +10,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+from time import monotonic
 
 from . import network, settings, weather
 from .models import ModelError
@@ -33,6 +34,7 @@ class Worker:
         self.lock = threading.RLock()
         # Serialize editors without holding the stdout reader's lock during an audio change.
         self.edit = threading.Lock()
+        self.testing_chat = threading.Lock()
         self.revision = token_hex(16)
         self.applied = threading.Event()
         self.accepted = False
@@ -46,6 +48,34 @@ class Worker:
     def public(self):
         with self.lock:
             return {**settings.public(settings.load()), "revision": self.revision}
+
+    def test_chat(self, payload):
+        """Use a fresh client for two fixed prompts. Do not disturb the audio worker."""
+        if not self.testing_chat.acquire(blocking=False):
+            raise PanelError("已有问答测试正在进行")
+        try:
+            with self.lock:
+                if payload != {"revision": self.revision}:
+                    raise PanelError("请刷新并检查已保存的问答设置")
+                cfg = settings.load()
+                if cfg["dialog"] != "model":
+                    raise PanelError("请先选择并保存直连模型")
+                client = settings.models(cfg)
+            try:
+                started = monotonic()
+                client.reply("我给小猫起名叫栗子。请只回答“记住了”。")
+                first = monotonic()
+                with self.lock:
+                    if payload["revision"] != self.revision:
+                        raise PanelError("设置已更改，已取消追问")
+                answer = client.reply("我给小猫起了什么名字？只回答名字。")
+                return {"matched": answer.rstrip("。！.!") == "栗子",
+                        "first_ms": round((first - started) * 1000),
+                        "followup_ms": round((monotonic() - first) * 1000)}
+            finally:
+                client.reset()
+        finally:
+            self.testing_chat.release()
 
     def _ack(self, child, accepted):
         with self.lock:
@@ -250,6 +280,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/ping":
             settings.music(settings.load()).ping()
             return {"ok": True}
+        if route == "/model-dialogue":
+            return worker.test_chat(payload)
         if route == "/model-check":
             cfg = settings.load()
             if cfg["dialog"] != "model":

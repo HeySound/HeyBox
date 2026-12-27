@@ -59,7 +59,7 @@ def _help(mode, music_ready):
     return reply
 
 
-def answer(phrase, *, player, mode, music_ready):
+def answer(phrase, *, player, mode, music_ready, pending=False):
     phrase = re.sub(r"^(?:请问(?:一下)?|请?告诉我|请帮我|请)[，,]?", "", phrase)
     phrase = re.sub(r"[啊呀呢吧]$", "", phrase)
     if phrase in ("你好", "您好", "嗨", "哈喽", "在吗", "你在吗"):
@@ -78,8 +78,13 @@ def answer(phrase, *, player, mode, music_ready):
     if phrase in _STATUS:
         # Ducking during a spoken turn does not count as a user pause. Do not
         # read remote track fields or stale queue entries into the TTS service.
-        if player.song is None:
+        if player.paused:
+            state = "音乐已暂停"
+        elif pending:
+            state = "正在读取歌曲"
+        elif player.song is None:
             return "当前没有播放音乐。"
-        state = "音乐已暂停" if player.paused else "正在播放音乐"
+        else:
+            state = "正在播放音乐"
         return state + ("，已静音。" if player.music_level() == "已静音" else "。")
     return None

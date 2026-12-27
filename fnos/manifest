@@ -1,5 +1,5 @@
 appname=heybox
-version=0.5.1
+version=0.6.0
 display_name=HeyBox
 desc=唤醒小飞，查时间、点播飞牛音乐、调节音量。基础模式无需大语言模型，AI 模式可接入对话模型或 OpenClaw。开发测试版。
 platform=x86

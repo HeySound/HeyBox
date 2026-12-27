@@ -139,8 +139,12 @@ class LiveAudio:
 
 
 def run(config, status, requests=None):
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="heybox-music") as downloads, ExitStack() as stack:
-        session = LiveAudio(config, status, stack)
+    with ExitStack() as lifetime:
+        downloads = lifetime.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="heybox-music"))
+        session = LiveAudio(config, status, lifetime.enter_context(ExitStack()))
+        # Device handovers close their own stack. Cancel only the current
+        # harness at worker exit, before waiting for the download thread.
+        lifetime.callback(lambda: session.assistant.harness.cancel_pending())
         player = session.player
         prev = None
         detail = ""

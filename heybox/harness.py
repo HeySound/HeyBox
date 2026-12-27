@@ -1,10 +1,12 @@
 """Bounded speaker actions and short-lived dialogue, independent of the audio device."""
+from concurrent.futures import Future
 import re
 from time import monotonic
+from typing import NamedTuple
 
 from . import settings, skills, weather
 from .models import ModelError
-from .music import MusicError
+from .music import DownloadCancel, MusicError
 from .timers import Timers
 from .volume import parse_volume
 
@@ -29,6 +31,10 @@ def intent(text):
     command = COMMANDS.get(short)
     if command:
         return command, ""
+    # “放一下手机会缓解眼疲劳吗” is a question. Do not forward it to music search.
+    if short.startswith("放一下") and (short.endswith(("吗", "么", "呢", "嘛")) or
+                                        text.rstrip().endswith(("?", "？"))):
+        return "chat", text
     if re.fullmatch(r"(?:(?:把|将)?(?:音乐|歌曲|歌|这首歌)(?:关(?:掉|闭|了)?|停(?:下|掉|止|了)?|终止)"
                     r"|(?:停止|结束|终止|关掉|关闭|关|停掉|停下)(?:播放)?(?:音乐|歌曲|歌|放歌|播放|这首歌))"
                     r"(?:了|吧)?", short):
@@ -42,6 +48,12 @@ def intent(text):
     if match:
         return "play", match[1].strip()
     return "chat", text
+
+
+class _Pending(NamedTuple):
+    index: int
+    future: Future
+    token: DownloadCancel
 
 
 class SpeakerHarness:
@@ -67,12 +79,12 @@ class SpeakerHarness:
         if same_library:
             self.tracks, self.index, self.order = previous.tracks, previous.index, previous.order
             if same_network:
-                self.pending = previous.pending
+                self.pending, previous.pending = previous.pending, None
             elif previous.pending is not None:
-                previous.pending[1].cancel()
+                previous.cancel_pending()
                 self.player.finished.set()
         else:
-            previous._cancel_pending()
+            previous.cancel_pending()
             if self.player.song is None:
                 self.player.stop()
                 self.timers.sleep = None
@@ -81,10 +93,11 @@ class SpeakerHarness:
         return (self.player.song is not None or self.pending is not None
                 or (bool(self.tracks) and self.player.finished.is_set()))
 
-    def _cancel_pending(self):
+    def cancel_pending(self):
         if self.pending is not None:
-            self.pending[1].cancel()
-            self.pending = None
+            pending, self.pending = self.pending, None
+            pending.token.cancel()
+            pending.future.cancel()
 
     def advance(self, executor):
         """Called between microphone frames. Only the audio worker may commit a track."""
@@ -94,11 +107,10 @@ class SpeakerHarness:
         if not self.tracks or self.player.paused:
             return
         if self.pending is not None:
-            index, future = self.pending
-            if future.done():
-                self.pending = None
-                self.player.play(future.result())
-                self.index = index
+            if self.pending.future.done():
+                pending, self.pending = self.pending, None
+                self.player.play(pending.future.result())
+                self.index = pending.index
             return
         if not self.player.finished.is_set():
             return
@@ -109,7 +121,9 @@ class SpeakerHarness:
         if self.order == "single" or index >= len(self.tracks):
             self.timers.sleep = None
             return
-        self.pending = index, executor.submit(self.music.download, self.tracks[index])
+        token = DownloadCancel()
+        future = executor.submit(self.music.download, self.tracks[index], cancel=token)
+        self.pending = _Pending(index, future, token)
 
     def reset_dialog(self):
         self.models.reset()
@@ -141,7 +155,8 @@ class SpeakerHarness:
             if self.weather.default_city:
                 self.status("正在查询天气")
             return self.weather.report(*forecast)
-        answer = skills.answer(phrase, player=self.player, mode=self.mode, music_ready=self.music is not None)
+        answer = skills.answer(phrase, player=self.player, mode=self.mode, music_ready=self.music is not None,
+                               pending=self.pending is not None)
         if answer is not None:
             return answer
         action, query = intent(text)
@@ -161,7 +176,7 @@ class SpeakerHarness:
 
     def _control(self, action, query):
         if action == "stop":
-            self._cancel_pending()
+            self.cancel_pending()
             self.player.stop()
             self.tracks = []
             self.index, self.order, self.timers.sleep = 0, "single", None
@@ -171,7 +186,7 @@ class SpeakerHarness:
                 raise MusicError("请先播放音乐")
             self.order = action
             if self.pending is not None:
-                self._cancel_pending()
+                self.cancel_pending()
                 self.player.finished.set()
             return
         if action in ("pause", "resume"):
@@ -181,6 +196,9 @@ class SpeakerHarness:
             return
         if self.music is None:
             raise MusicError("请先配置飞牛音乐的音桥账号")
+        if self.pending is not None:
+            self.cancel_pending()
+            self.player.finished.set()  # Keep the old queue eligible if the new selection fails.
         order = self.order
         if action in ("play", "random", "favorites", "playlist"):
             self.status("正在搜索飞牛音乐")
@@ -205,5 +223,4 @@ class SpeakerHarness:
             index = (self.index + (1 if action == "next" else -1)) % len(tracks)
         self.status("正在读取歌曲")
         self.player.play(self.music.download(tracks[index]))
-        self._cancel_pending()
         self.tracks, self.index, self.order = tracks, index, order

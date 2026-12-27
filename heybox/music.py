@@ -1,10 +1,13 @@
 """Read-only access to FN Music through 音桥's OpenSubsonic endpoint."""
 
+from contextlib import suppress
 import hashlib
 import http.client
 import json
 import re
 import secrets
+import socket
+import threading
 import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urlencode
@@ -14,6 +17,40 @@ from . import network as outbound
 
 class MusicError(RuntimeError):
     """Safe for a spoken error message. Never include upstream text."""
+
+
+class DownloadCancel:
+    """One per queued track. Never interrupt another request on the same Music client."""
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._cancelled = False
+        self._socket = None
+
+    def check(self):
+        with self._lock:
+            if self._cancelled:
+                raise MusicError("已取消读取歌曲")
+
+    def attach(self, sock):
+        with self._lock:
+            self.check()
+            # HTTPConnection may drop its socket on Connection: close while
+            # HTTPResponse keeps reading. Own a duplicate, even for TLS, so
+            # shutdown never races a closed/reused descriptor or SSL state.
+            self._socket = socket.fromfd(sock.fileno(), sock.family, sock.type, sock.proto)
+
+    def cancel(self):
+        with self._lock:
+            self._cancelled = True
+            if self._socket is not None:
+                with suppress(OSError):
+                    self._socket.shutdown(socket.SHUT_RDWR)
+
+    def release(self):
+        with self._lock:
+            if self._socket is not None:
+                self._socket.close()
+                self._socket = None
 
 
 @dataclass(frozen=True)
@@ -86,8 +123,10 @@ class Music:
         self._prefix = self._url.path.rstrip("/")
         self._username, self._password = username.strip(), password
 
-    def _post(self, method: str, **params) -> bytes:
+    def _post(self, method: str, *, cancel: DownloadCancel | None = None, **params) -> bytes:
         # OpenSubsonic token authentication. Send a fresh salt in the POST body.
+        if cancel is not None:
+            cancel.check()
         salt = secrets.token_hex(8)
         media = method == "stream"
         # http.client neither uses environment proxies nor follows redirects.
@@ -98,8 +137,15 @@ class Music:
         transport = http.client.HTTPSConnection if self._url.scheme == "https" else http.client.HTTPConnection
         conn = None
         try:
-            conn = transport(target.host, target.port, timeout=30 if media else 8,
+            timeout = 30 if media else 8
+            conn = transport(target.host, target.port, timeout=5 if cancel is not None else timeout,
                              source_address=target.source)
+            if cancel is not None:
+                # A cancelled DNS lookup or connection must not send credentials.
+                cancel.check()
+                conn.connect()
+                conn.sock.settimeout(timeout)
+                cancel.attach(conn.sock)
             token = hashlib.md5((self._password + salt).encode()).hexdigest()
             data = urlencode(dict(u=self._username, t=token, s=salt, v="1.16.1",
                                   c="HeyBox", f="json", **params))
@@ -117,6 +163,8 @@ class Music:
                 if expected is not None and expected > limit:
                     raise MusicError("音桥返回的内容过大")
                 body = response.read(limit + 1)
+                if cancel is not None:
+                    cancel.check()  # A shutdown can look like a successful read up to EOF.
                 if len(body) > limit:
                     raise MusicError("音桥返回的内容过大")
                 if not body or (expected is not None and len(body) != expected):
@@ -129,8 +177,12 @@ class Music:
         except TimeoutError:
             raise MusicError("音桥服务超时") from None
         except (OSError, ValueError, http.client.HTTPException):
+            if cancel is not None:
+                cancel.check()
             raise MusicError("连接音桥失败，请检查服务和网络") from None
         finally:
+            if cancel is not None:
+                cancel.release()
             if conn is not None:
                 conn.close()
 
@@ -194,5 +246,5 @@ class Music:
             return []
         return _tracks(_items(self._post("getPlaylist", id=matches.pop()), "playlist", "entry"))
 
-    def download(self, track: Track) -> bytes:
-        return self._post("stream", id=track.id)
+    def download(self, track: Track, *, cancel: DownloadCancel | None = None) -> bytes:
+        return self._post("stream", id=track.id, cancel=cancel)
