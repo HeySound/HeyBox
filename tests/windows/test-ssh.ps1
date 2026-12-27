@@ -98,15 +98,45 @@ if (($other -join ',') -ne '0.0.0.1-192.168.1.9,192.168.1.11-255.255.255.254') {
 if (((Get-HeyBoxOtherIPv4 '10.1.2.0') -join ',') -ne '0.0.0.1-10.1.1.255,10.1.2.1-255.255.255.254') {
     throw 'Octet rollover'
 }
-$r = New-TestRule ($prefix + 'OtherSources')
+$r = New-TestRule $guard
 $rules = @($r)
 $r.Action = 'Block'
-$r.AppPath = $sshd
 $r.LocalPort = '22'
+$scope = @{ Profile = 'Any' }
+$verify = { Assert-HeyBoxRule $guard 'Block' $scope }
+$r.EnforcementStatus = @('ProfileInactive','Enforced')
+Test-Case 'Windows 11 mixed status on setup guard' $verify
+$r.EnforcementStatus = @('Enforced','ProfileInactive','Enforced')
+Test-Case 'Reordered and repeated statuses' $verify
+$r.EnforcementStatus = [uint16[]]@(5,1)
+Test-Case 'CIM numeric statuses' $verify
+$r.EnforcementStatus = 'ProfileInactive Enforced'
+Test-Case 'Rendered status list' $verify
+$r.EnforcementStatus = 'InactiveProfile, Full'
+Test-Case 'CIM status names' $verify
+$r.EnforcementStatus = 'Enforced'
+Test-Case 'Enforced guard' $verify
+$r.EnforcementStatus = 'ProfileInactive'
+Test-Case 'Guard must be active' $verify '未能确认规则生效'
+$r.EnforcementStatus = $null
+Test-Case 'Missing guard status' $verify '未能确认规则生效'
+foreach ($bad in 'NotApplicable','LocalFirewallRulesDisallowed','InterfaceResolutionEmpty',
+    'ApplicationResolutionEmpty','OptimizedOut','Unknown',0,2,4,16,24) {
+    $r.EnforcementStatus = @('ProfileInactive','Enforced',$bad)
+    Test-Case "Reject mixed status with $bad" $verify '未能确认规则生效'
+}
+$r.EnforcementStatus = @('ProfileInactive','Enforced')
+$r.Profile = 'Private'
+Test-Case 'Private alone cannot protect installation' $verify '网络范围不符'
+$r.Profile = 'Any'
+$r.Name = $prefix + 'OtherSources'
+$r.AppPath = $sshd
 $r.RemoteAddress = @($other[1],$other[0])
 $scope = @{ Profile = 'Any'; Program = $sshd; RemoteAddress = $other }
 $verify = { Assert-HeyBoxRule $r.Name 'Block' $scope }
 Test-Case 'Reordered effective ranges' $verify
+$r.RemoteAddress = ($other -join ', ') -replace '-', ' - '
+Test-Case 'Equivalent range spacing' $verify
 $r.RemoteAddress = $other[0]
 Test-Case 'Missing high block range' $verify '地址范围'
 $r.RemoteAddress = $other
@@ -121,6 +151,12 @@ $r.EnforcementStatus = 'ProfileInactive'
 $r.RemoteAddress = 'Any'
 $scope = @{ Profile = @('Domain','Public'); Program = $sshd }
 Test-Case 'Private LAN only' $verify
+$r.Profile = @('Domain','Public')
+Test-Case 'Profile array' $verify
+$r.PrimaryStatus = 'OK'
+$r.EnforcementStatus = @('ProfileInactive','Enforced')
+Test-Case 'One other profile active' $verify
+$r.PrimaryStatus = 'Inactive'
 $r.EnforcementStatus = 'InactiveProfile'
 Test-Case 'CIM inactive profile' $verify
 $r.EnforcementStatus = @('ProfileInactive','InterfaceResolutionEmpty')
@@ -145,6 +181,17 @@ $r.InterfaceAlias = $adapter
 $scope = @{ Profile = 'Private'; Program = $sshd; LocalAddress = $pc; RemoteAddress = $nas; InterfaceAlias = $adapter }
 $verify = { Assert-HeyBoxRule $allow 'Allow' $scope }
 Test-Case 'Exact allow' $verify
+$r.EnforcementStatus = 'Enforced'
+$r.LocalAddress = "$pc/32"
+$r.RemoteAddress = "$nas/255.255.255.255"
+Test-Case 'Equivalent single host addresses' $verify
+$r.LocalAddress = $pc
+$r.RemoteAddress = "$nas/24"
+Test-Case 'Larger network is never a single host' $verify '地址范围'
+$r.RemoteAddress = $nas
+$r.EnforcementStatus = 'ProfileInactive'
+Test-Case 'Private allow must be active' $verify '未能确认规则生效'
+$r.EnforcementStatus = 'Enforced'
 $r.RemoteAddress = 'Any'
 Test-Case 'Broader source' $verify '地址范围'
 $r.RemoteAddress = $nas

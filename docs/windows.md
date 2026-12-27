@@ -98,7 +98,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ".\HeyBox-Ssh.ps1"
 
 - 工具先临时阻断所有入站 TCP 22。如果安装生成了 `OpenSSH-Server-In-TCP` 通用放行规则，工具会将它停用并核对生效策略。[显式阻断优先于普通放行](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)。
 - 工具为 `sshd.exe` [创建持久规则](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)，显式阻断 IPv6、非 NAS 来源、其他本机地址以及公用和域网络。仅放行指定网卡的专用网络上，指定 NAS IPv4 到指定 Windows IPv4 的 TCP 22。不会放行模型端口。
-- 服务保持手动启动。工具在启动前和解除临时阻断前分别回读规则的生效状态、程序、端口与地址范围。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误并按下文撤销，不要直接重复安装、禁用防火墙或打开默认规则。
+- 工具在启动前和解除临时阻断前分别回读规则的生效状态、程序、端口与地址范围。Windows 的 [EnforcementStatus](https://learn.microsoft.com/windows/win32/fwp/wmi/wfascimprov/msft-netfirewallrule) 可返回多个状态。跨网络的规则可同时显示 `ProfileInactive` 和 `Enforced`。临时阻断、地址限制与 NAS 放行都必须明确生效。只有专门阻断域网络和公用网络的规则允许在这两类网络均未启用时处于休眠状态。
+- 服务保持手动启动。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误并按下文撤销，不要直接重复安装、禁用防火墙或打开默认规则。
 - 端口限制约束来源设备，Windows 仍按原有策略验证登录账号。需要进一步限制账号时，单独参考微软的 [AllowUsers 配置](https://learn.microsoft.com/windows-server/administration/openssh/openssh-server-configuration)。Windows 重启后要再次连接，先在本机复核防火墙和设备地址，再由管理员运行 `Start-Service -Name sshd`。
 
 #### 核对主机指纹，在 NAS 登录

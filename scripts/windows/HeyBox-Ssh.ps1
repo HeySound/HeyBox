@@ -73,7 +73,7 @@ function Get-HeyBoxProgram($Rule) {
     # Windows PowerShell exposes Program as an alias for the CIM field AppPath.
     $path = $apps[0].AppPath
     if (-not $path) { $path = $apps[0].Program }
-    if ($path) { return [Environment]::ExpandEnvironmentVariables($path.Trim('"')) }
+    if ($path) { return [Environment]::ExpandEnvironmentVariables($path.Trim().Trim('"')) }
 }
 
 function Assert-HeyBoxPolicy([switch]$BeforeSetup, [string[]]$InstalledRules = @()) {
@@ -136,20 +136,27 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
         $rule[0].Action -ne $Action) {
         throw "未能确认规则生效 $Name。"
     }
-    # A block for Domain and Public can legitimately be dormant on a private LAN.
-    # Never accept an inactive installation guard, source restriction or allow rule.
-    $inactiveBlock = $false
-    $reason = @($rule[0].EnforcementStatus | Select-Object -Unique) -join ','
-    $profiles = @(([string]$rule[0].Profile -split ',\s*') | Sort-Object)
-    if ($Name -eq ($prefix + 'OtherNetworks') -and $Action -eq 'Block') {
-        if (($profiles -join ',') -ne 'Domain,Public') { throw "阻断规则的网络范围不符 $Name。" }
-        $inactiveBlock = [string]$rule[0].PrimaryStatus -in 'OK','Inactive' -and
-            $reason -in 'ProfileInactive','InactiveProfile','5'
-    } elseif (($profiles -join ',') -ne ($Scope.Profile -join ',')) {
-        throw "规则的网络范围不符 $Name。"
+    $profiles = @(($rule[0].Profile -join ',') -split '[,\s]+' | Sort-Object -Unique)
+    $expectedProfiles = @($Scope.Profile | Sort-Object -Unique)
+    if (($profiles -join ',') -ne ($expectedProfiles -join ',')) {
+        throw "规则的网络范围不符 $Name。实际 $($profiles -join ',')"
     }
-    if (($rule[0].PrimaryStatus -ne 'OK' -or $reason -notin 'Full','1') -and -not $inactiveBlock) {
-        throw "未能确认规则生效 $Name。状态 $($rule[0].PrimaryStatus) / $($rule[0].EnforcementStatus)"
+    # ActiveStore returns an array. On a private LAN an Any-profile rule can
+    # simultaneously be Enforced (CIM Full) and ProfileInactive (InactiveProfile).
+    $statuses = @(($rule[0].EnforcementStatus -join ',') -split '[,\s]+')
+    $enforced = $false
+    $inactive = $false
+    foreach ($status in $statuses) {
+        if ($status -in 'Enforced','Full','1') { $enforced = $true }
+        elseif ($status -in 'ProfileInactive','InactiveProfile','5') { $inactive = $true }
+        else { throw "未能确认规则生效 $Name。未知或异常状态 [$($statuses -join ',')]" }
+    }
+    # Only the dedicated Domain/Public block can be entirely inactive.
+    $dormant = $Name -eq ($prefix + 'OtherNetworks') -and $Action -eq 'Block' -and
+        ($profiles -join ',') -eq 'Domain,Public' -and $inactive -and -not $enforced -and
+        [string]$rule[0].PrimaryStatus -in 'OK','Inactive'
+    if (-not $dormant -and ($rule[0].PrimaryStatus -ne 'OK' -or -not $enforced)) {
+        throw "未能确认规则生效 $Name。状态 $($rule[0].PrimaryStatus) / $($statuses -join ',')"
     }
     $port = $rule | Get-NetFirewallPortFilter
     if ($port.Protocol -notin 'TCP','6' -or ($port.LocalPort -join ',') -ne '22') {
@@ -165,14 +172,18 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     foreach ($field in 'LocalAddress','RemoteAddress') {
         $expected = @('Any')
         if ($Scope[$field]) { $expected = @($Scope[$field] | Sort-Object) }
-        $actual = @($addresses[0].$field | Sort-Object)
+        $actual = @(($addresses[0].$field -join ',') -split ',' | ForEach-Object {
+            # Only normalize equivalent single-host masks and range spacing.
+            $value = $_.Trim() -replace '\s*-\s*','-'
+            $value -replace '^(\d+\.\d+\.\d+\.\d+)/(?:32|255\.255\.255\.255)$','$1'
+        } | Sort-Object)
         if ($Name -eq ($prefix + 'IPv6') -and $field -eq 'RemoteAddress') {
             $ends = ($actual -join ',') -split '-'
             if ($ends.Count -eq 2 -and [ipaddress]$ends[0] -eq [ipaddress]'::2' -and
                 [ipaddress]$ends[1] -eq [ipaddress]'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') { continue }
         }
         if (($actual -join ',') -ne ($expected -join ',')) {
-            throw "防火墙地址范围不符 $Name / $field。"
+            throw "防火墙地址范围不符 $Name / $field。实际 $($actual -join ',')"
         }
     }
     if ($Action -eq 'Allow') {
@@ -186,7 +197,16 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
 function Add-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     New-NetFirewallRule -Name $Name -DisplayName $Name -Direction Inbound -Enabled True -Action $Action -Protocol TCP -LocalPort 22 @Scope | Out-Null
     try {
-        Assert-HeyBoxRule $Name $Action $Scope
+        # Allow the policy store to converge. Never repeat a write on a retry.
+        for ($read = 1; $read -le 4; $read++) {
+            try {
+                Assert-HeyBoxRule $Name $Action $Scope
+                return
+            } catch {
+                if ($read -eq 4) { throw }
+                Start-Sleep -Milliseconds 300
+            }
+        }
     } catch {
         if ($Name -eq $guard) {
             # No component installation has started. Undo only our new temporary rule.
