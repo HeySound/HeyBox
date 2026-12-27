@@ -79,6 +79,21 @@ ollama.exe list
 .\HeyBox-Ssh.ps1 -NasIP '192.168.1.10' -WindowsIP '192.168.1.20' -Install
 ```
 
+如果看到“在此系统上禁止运行脚本”且报错指向启动时加载的 `HeyBox-Ssh.ps1`，本次安装脚本尚未执行。先在同一管理员窗口核对文件来源、内容和策略。
+
+```powershell
+Get-ExecutionPolicy -List
+Get-FileHash -LiteralPath .\HeyBox-Ssh.ps1 -Algorithm SHA256
+```
+
+仅当文件来自已核验的本地副本、组织策略允许且 Windows 使用默认的受限设置时，可在单独的进程中启动。请先把下方地址换成实际的来源和目标，去掉 `-Install` 可只检查环境。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ".\HeyBox-Ssh.ps1" -NasIP '192.168.1.10' -WindowsIP '192.168.1.20' -Install
+```
+
+[微软执行策略说明](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)指出，进程设置会随会话结束而失效，组策略仍然优先。如果要求签名、文件被标为来自互联网或策略禁止运行，请停止并核对策略。无需修改整机或当前用户的长期设置。
+
 - 安装会自动生成放行 TCP 22 的 `OpenSSH-Server-In-TCP` 规则。工具先临时阻断所有入站 TCP 22，安装后停用系统生成的规则。[显式阻断优先于普通放行](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)。
 - 工具为 `sshd.exe` [创建持久规则](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)，显式阻断 IPv6、非 NAS 来源、其他本机地址以及公用和域网络。仅放行指定网卡的专用网络上，指定 NAS IPv4 到指定 Windows IPv4 的 TCP 22。不会放行模型端口。
 - 服务保持手动启动。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误并按下文撤销，不要直接重复安装、禁用防火墙或打开默认规则。

@@ -100,8 +100,20 @@ function Add-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     New-NetFirewallRule -Name $Name -DisplayName $Name -Direction Inbound -Enabled True -Action $Action -Protocol TCP -LocalPort 22 @Scope | Out-Null
     $rule = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name $Name)
     if ($rule.Count -ne 1 -or $rule[0].Enabled -ne 'True' -or $rule[0].Direction -ne 'Inbound' -or
-        $rule[0].Action -ne $Action -or $rule[0].PrimaryStatus -ne 'OK') {
+        $rule[0].Action -ne $Action) {
         throw "未能确认规则生效 $Name。"
+    }
+    # A block for Domain and Public can legitimately be dormant on a private LAN.
+    # Never accept an inactive installation guard, source restriction or allow rule.
+    $inactiveBlock = $false
+    if ($Name -eq ($prefix + 'OtherNetworks') -and $Action -eq 'Block') {
+        $profiles = @(([string]$rule[0].Profile -split ',\s*') | Sort-Object)
+        if (($profiles -join ',') -ne 'Domain,Public') { throw "阻断规则的网络范围不符 $Name。" }
+        $reasons = @($rule[0].EnforcementStatus | Select-Object -Unique)
+        $inactiveBlock = $rule[0].PrimaryStatus -eq 'Inactive' -and ($reasons -join ',') -eq 'ProfileInactive'
+    }
+    if ($rule[0].PrimaryStatus -ne 'OK' -and -not $inactiveBlock) {
+        throw "未能确认规则生效 $Name。状态 $($rule[0].PrimaryStatus) / $($rule[0].EnforcementStatus)"
     }
     $port = $rule | Get-NetFirewallPortFilter
     if ($port.Protocol -notin 'TCP','6' -or ($port.LocalPort -join ',') -ne '22') {
@@ -133,6 +145,7 @@ if ($servers -or (Test-Path -LiteralPath $sshd) -or (Test-Path -LiteralPath "$ss
 if (Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -eq 22 }) {
     throw 'TCP 22 已有监听，未改动。'
 }
+Write-Host '正在核对现有的防火墙规则，请稍候。'
 Assert-HeyBoxPolicy -BeforeSetup
 if ($admin) {
     if ((Get-WindowsCapability -Online -Name $capability).State -ne 'NotPresent') {
@@ -151,6 +164,7 @@ $finished = $false
 try {
     Add-HeyBoxRule $guard 'Block' @{ Profile = 'Any' }
     $attempted = $true
+    Write-Host '正在通过 Windows 可选功能安装 OpenSSH Server。'
     $result = Add-WindowsCapability -Online -Name $capability
     Disable-NetFirewallRule -Name $defaultRule
     if ($result.RestartNeeded) { throw 'Windows 要求重启。先保留临时阻断，复核安装状态。' }
