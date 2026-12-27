@@ -1,5 +1,6 @@
 """One wake, one command. Suspend music while listening and reading replies."""
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 from time import sleep
 
 from . import settings
@@ -21,6 +22,9 @@ class Assistant:
         answer = self.harness.handle(text)
         if answer is None:
             return
+        self.announce(answer)
+
+    def announce(self, answer):
         spoken = make_speakable(answer)
         if not spoken:
             raise ModelError("回答中没有可朗读的内容")
@@ -91,10 +95,6 @@ class LiveAudio:
             assistant = self.assistant
             if changed - {"autorun", "volume", "wake", "mic", "speaker"}:
                 assistant = Assistant(config, self.player, self.status)
-                if not changed.intersection({"music_url", "music_username", "music_password"}):
-                    # Track IDs belong to the previous bridge and account.
-                    assistant.harness.tracks = self.assistant.harness.tracks
-                    assistant.harness.index = self.assistant.harness.index
         except Exception:
             return False  # Driver and provider exceptions may contain private configuration.
 
@@ -112,6 +112,10 @@ class LiveAudio:
                         raise AudioError("新旧音频设备均不可用，请检查连接和权限") from None
                     return False
             if assistant is not self.assistant:
+                # Transfer only after the device switch succeeded. Track IDs are per account.
+                assistant.harness.inherit(
+                    self.assistant.harness, same_network="network" not in changed,
+                    same_library=not changed.intersection({"music_url", "music_username", "music_password"}))
                 self.assistant.harness.reset_dialog()
             if "volume" in changed:
                 self.player.set_volume(config["volume"])
@@ -123,9 +127,19 @@ class LiveAudio:
             if switching:
                 self.player.duck = False
 
+    def alert(self, message):
+        self.player.duck = True
+        try:
+            self.player.say(cue())
+            self.assistant.announce(message)
+        finally:
+            self.recorder.flush()
+            self.wake.reset()
+            self.player.duck = False
+
 
 def run(config, status, requests=None):
-    with ExitStack() as stack:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="heybox-music") as downloads, ExitStack() as stack:
         session = LiveAudio(config, status, stack)
         player = session.player
         prev = None
@@ -143,8 +157,17 @@ def run(config, status, requests=None):
                 continue
             if player.error:
                 detail, player.error = player.error, None
-            state = "等待唤醒" if player.song is None else (
-                "音乐已暂停" if player.paused else "正在播放音乐")
+            harness = session.assistant.harness
+            try:
+                harness.advance(downloads)
+                message = harness.timers.due()
+                if message:
+                    prev = None
+                    session.alert(message)
+            except (MusicError, ModelError, AudioError) as error:
+                detail, prev = str(error), None
+            state = ("音乐已暂停" if player.paused else "正在读取歌曲" if harness.pending is not None
+                     else "等待唤醒" if player.song is None else "正在播放音乐")
             state += " · 音乐" + player.music_level()
             if (state, detail) != prev:
                 status(state, detail)

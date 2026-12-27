@@ -149,6 +149,7 @@ class Player:
         self.done = threading.Event()
         self.paused = self.duck = False
         self.song = self.prompt = None
+        self.finished = threading.Event()
         self.error = None
 
     @staticmethod
@@ -161,10 +162,12 @@ class Player:
     def play(self, data):
         song = self.decode(data)
         with self.lock:
+            self.finished.clear()
             self.song, self.paused = song, False
 
     def stop(self):
         with self.lock:
+            self.finished.clear()
             self.song, self.paused = None, False
 
     def adjust_music(self, command):
@@ -214,6 +217,8 @@ class Player:
                             self.done.set()
                         else:
                             self.song = None
+                            if isinstance(exc, StopIteration):
+                                self.finished.set()
             if chunk is not None:
                 pcm = (np.frombuffer(chunk, dtype="<i2") * gain).astype("<i2").tobytes()
             else:

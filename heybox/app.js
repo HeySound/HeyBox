@@ -188,6 +188,7 @@ function controls() {
   }
   const disabled = !ready || dirty || busy || conflict;
   $("ping").disabled = disabled || !saved?.settings.music_username;
+  $("forecast").disabled = disabled || !saved?.settings.weather_city;
   $("probe").disabled = $("modelCheck").disabled = disabled;
   $("aiTab").disabled = $("basicTab").disabled = !ready || busy || conflict;
   $("undo").disabled = busy;
@@ -221,6 +222,7 @@ function summaries() {
   describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
     c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
   describe("musicSheet", c.music_username ? "已配置音桥 · OpenSubsonic" : "设置音桥连接", !c.music_username);
+  describe("weatherSheet", c.weather_city || "未开启");
   for (const key of ["mic","speaker","network"]) {
     const select = field(key);
     describe(key, select.selectedOptions[0]?.text || "系统默认");
@@ -285,6 +287,7 @@ function apply(result) {
   revision = result.revision;
   conflict = dirty = false;
   const stored = saved.settings;
+  $("cities").replaceChildren(...result.cities.map(city => new Option(city, city)));
   $("wake").replaceChildren(...result.words.map(word => {
     const label = document.createElement("label");
     label.className = "check";
@@ -399,6 +402,11 @@ form.onsubmit = event => {
   event.preventDefault();
   if (!dirty || !ready || busy || conflict) return;
   const data = readForm();
+  if (data.weather_city && !saved.cities.includes(data.weather_city.replace(/市$/, ""))) {
+    note("请从列表选择城市，暂不支持的地区可选择邻近城市。", true);
+    field("weather_city").focus();
+    return;
+  }
   const custom = $("customWake").value.trim();
   if (!data.wake.length || (custom && !/^[\u4e00-\u9fff]{2,8}$/u.test(custom))) {
     note(!data.wake.length ? "请至少启用一个唤醒词。" : "自定义唤醒词须为 2～8 个汉字。", true);
@@ -424,6 +432,10 @@ for (const toggle of powers) {
   });
 }
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+$("forecast").onclick = () => task(async () => {
+  note("正在查询天气…");
+  note((await api("weather-check", {})).report);
+});
 $("modelCheck").onclick = () => task(async () => {
   note("正在检查模型目录…");
   const answer = await api("model-check", {});

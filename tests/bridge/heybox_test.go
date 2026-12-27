@@ -26,6 +26,21 @@ func TestHeyBoxPost(t *testing.T) {
 	}
 	silence := append(waveHeader, make([]byte, 3200)...)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/me/playlists" || r.URL.Path == "/catalog/tracks/by-playlist" {
+			requireBearer(t, r)
+			if r.Method != http.MethodGet {
+				t.Error("expected a read-only playlist request")
+			}
+			entry := map[string]any{"guid": "playlist-1", "name": "测试歌单"}
+			if r.URL.Path == "/catalog/tracks/by-playlist" {
+				if r.URL.Query().Get("playlistGUID") != "playlist-1" {
+					t.Error("unexpected playlist")
+				}
+				entry = map[string]any{"guid": "track-1", "title": "测试曲"}
+			}
+			writeAPIEnvelope(w, true, map[string]any{"list": []any{entry}, "total": 1}, "", "")
+			return
+		}
 		if r.URL.Path == "/media/tracks/track-1/stream" {
 			requireBearer(t, r)
 			if r.Method != "GET" || r.Header.Get("Range") != "" {
@@ -63,7 +78,8 @@ func TestHeyBoxPost(t *testing.T) {
 	counts := map[string]int{}
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/rest/ping.view", "/rest/search3.view", "/rest/stream.view":
+		case "/rest/ping.view", "/rest/search3.view", "/rest/stream.view",
+			"/rest/getPlaylists.view", "/rest/getPlaylist.view", "/rest/getStarred2.view", "/rest/getRandomSongs.view":
 		default:
 			http.NotFound(w, r)
 			return
@@ -91,4 +107,9 @@ func TestHeyBoxPost(t *testing.T) {
 		t.Fatal("unexpected request counts", counts)
 	}
 	t.Logf("%sPOST counts %v", out, counts)
+	for _, name := range []string{"getRandomSongs", "getStarred2", "getPlaylists", "getPlaylist"} {
+		if counts["/rest/"+name+".view"] != 1 {
+			t.Errorf("unexpected call count for %s", name)
+		}
+	}
 }

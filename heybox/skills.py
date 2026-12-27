@@ -49,8 +49,8 @@ def _calendar(now, *, weekday_only):
 
 
 def _help(mode, music_ready):
-    reply = "我可以报时、查日期和星期、调节音乐音量。"
-    reply += ("你可以说“播放”加歌名，也可以说“暂停音乐”或“下一首”。" if music_ready
+    reply = "我可以报时、查日期和星期、设置闹钟和倒计时。设置城市后还可以查天气。"
+    reply += ("你可以说“播放”加歌名，也可以说“暂停音乐”“下一首”“声音小一点”或“停止播放”。" if music_ready
               else "接入飞牛音乐后，还可以点歌和切歌。")
     if mode == "openclaw":
         reply += "想提问时，请先说“问助手”。"

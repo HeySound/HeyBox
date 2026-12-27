@@ -111,6 +111,24 @@ class LiveAudioTest(unittest.TestCase):
         session.assistant.harness.index = 1
         return session
 
+    def test_timer_alert_suspends_playback_and_discards_echo_even_if_speech_fails(self):
+        session = self.session()
+        song = session.player.song
+        session.player.paused = True
+        session.assistant.models.speak.return_value = audio.cue()
+        with patch.object(session.player, "say", side_effect=lambda _: self.assertTrue(session.player.duck)) as say:
+            session.alert("倒计时结束了。")
+            self.assertEqual(say.call_count, 2)
+            session.assistant.models.speak.assert_called_once_with("倒计时结束了。")
+            session.assistant.models.speak.side_effect = assistant.ModelError("合成失败")
+            with self.assertRaises(assistant.ModelError):
+                session.alert("闹钟时间到了。")
+        self.assertEqual(session.recorder.flush.call_count, 2)
+        self.assertEqual(session.wake.reset.call_count, 2)
+        self.assertTrue(session.player.paused)
+        self.assertFalse(session.player.duck)
+        self.assertIs(session.player.song, song)
+
     def test_staged_settings_preserve_playback_and_reset_changed_services(self):
         session = self.session()
         old = session.assistant

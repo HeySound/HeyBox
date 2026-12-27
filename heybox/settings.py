@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import network
+from . import network, weather
 from .agent import OpenClaw
 from .models import Endpoint, Models
 from .music import Music
@@ -12,6 +12,7 @@ from .wakewords import LEGACY, PRESETS, compile_words
 
 WORDS = list(PRESETS)
 DEFAULTS = {
+    "weather_city": "",
     "mic": "", "speaker": "", "network": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
     "local_asr": True, "local_tts": True,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
@@ -47,7 +48,7 @@ def music(config):
 def public(config):
     return {
         "settings": {k: v for k, v in config.items() if k not in SECRETS},
-        "saved": [k for k in SECRETS if config[k]], "words": WORDS,
+        "saved": [k for k in SECRETS if config[k]], "words": WORDS, "cities": list(weather.CITIES),
     }
 
 
@@ -60,6 +61,11 @@ def merge(old, changes):
         if isinstance(value, str) and (len(value) > 2048 or not value.isprintable()):
             raise ValueError("请检查配置长度及特殊字符")
     cfg = {**old, **changes}
+    if cfg["weather_city"]:
+        city = cfg["weather_city"].strip().removesuffix("市")
+        if city not in weather.CITIES:
+            raise ValueError("请选择列表里的天气城市")
+        cfg["weather_city"] = city
     for key in SECRETS:
         url = key.split("_")[0] + "_url"
         if key not in changes and (old[url] != cfg[url] or (

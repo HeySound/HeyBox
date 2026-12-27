@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 
-from . import network, settings
+from . import network, settings, weather
 from .models import ModelError
 from .music import MusicError
 from .wakewords import WakeWordError
@@ -241,6 +241,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def action(self, route, payload):
         worker = self.server.worker
+        if route == "/weather-check":
+            cfg = settings.load()
+            if not cfg["weather_city"]:
+                raise PanelError("请先保存天气城市")
+            forecast = weather.Weather(cfg["weather_city"], cfg["network"])
+            return {"report": forecast.report("", "今天")}
         if route == "/ping":
             settings.music(settings.load()).ping()
             return {"ok": True}

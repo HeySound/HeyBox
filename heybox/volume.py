@@ -44,7 +44,18 @@ def parse_volume(text: str, *, followup: bool = False) -> VolumeCommand | None:
     """Accept bare size adjustments only when the caller has volume context."""
     phrase = "".join(unicodedata.normalize("NFKC", text).split()).strip(",。.!！")
     phrase = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?(?:把|将)?", "", phrase).removesuffix("吧")
-    sound = phrase.removeprefix("音乐")
+    phrase = re.sub(r"^(?:这首歌|歌曲|歌声|播放的音乐|歌)(?:的)?(?=音量|声音|再?[大小]|调)", "音乐", phrase)
+    phrase = re.sub(r"^音乐的?(?=(?:再)?调(?:到|至|成|为|大|小|低|高)|设为|开到)", "音乐音量", phrase)
+    phrase = re.sub(rf"^({_VERB})音乐$", r"音乐音量\1", phrase)
+    sound = re.sub(r"^音乐的?", "", phrase)
+    if phrase in ("关闭音乐声音", "关掉音乐声音", "关闭音乐的声音", "关掉音乐的声音", "音乐声音关掉"):
+        return VolumeCommand("mute")
+    if phrase in ("恢复音乐声音", "恢复音乐的声音", "取消音乐静音", "解除音乐静音", "打开音乐声音"):
+        return VolumeCommand("unmute")
+    if phrase in ("音乐太大声了", "音乐太响了", "音乐声音太大了", "音乐声音小点儿"):
+        return VolumeCommand("change", -_STEP)
+    if phrase in ("音乐声音太小了", "音乐太小声了", "音乐听不清"):
+        return VolumeCommand("change", _STEP)
     if re.fullmatch(r"(?:打开|开启)?静音(?:模式|一下)?|(?:关掉|关闭)声音|声音关掉", sound):
         return VolumeCommand("mute")
     if re.fullmatch(r"(?:取消|解除|关闭|关掉)静音(?:模式)?|恢复(?:音量|声音)|打开声音", sound):
