@@ -63,6 +63,10 @@ def test(folder):
         turn("播放测试歌曲")
         bridge.search.assert_called_once_with("测试歌曲")
         assert player.song
+        turn("音量调到百分之三十")
+        assert player.music_level() == "30%", player.music_level()
+        turn("再小一点")
+        assert player.music_level() == "20%", player.music_level()
         turn("暂停音乐")
         assert player.paused
         reply.assert_not_called()
@@ -70,6 +74,13 @@ def test(folder):
         reply.assert_called_once_with("为什么天空是蓝色的")
         speak.assert_called_once_with("你好，我是小盒。")
         assert player.paused
+        with patch.object(settings, "agent") as gateway:
+            gateway.return_value.reply.return_value = "**声波**是机械波。"
+            box = assistant.Assistant(dict(settings.DEFAULTS, dialog="openclaw"), player,
+                                      lambda *_: None)
+            turn("问助手为什么天空是蓝色的")
+            gateway.return_value.reply.assert_called_once_with("为什么天空是蓝色的")
+            assert player.paused
         with wave.open(io.BytesIO(box.models.speak("你好，我是小盒。"))) as f:
             assert f.getframerate() == 8000 and any(f.readframes(f.getnframes()))
     print("Local speech OK. Simulated chat, music provider and sound card.")

@@ -1,7 +1,7 @@
 appname=heybox
-version=0.1.0
+version=0.2.0
 display_name=HeyBox
-desc=用接在 NAS 上的麦克风和音箱唤醒语音助手、对话和点歌。开发测试版。
+desc=接上麦克风和音箱，语音点歌、调节音量和问答。可选接入 OpenClaw。开发测试版。
 platform=x86
 os_min_version=1.1.3100
 source=thirdparty

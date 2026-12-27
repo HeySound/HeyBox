@@ -110,6 +110,15 @@ class ModelsTest(unittest.TestCase):
             timer.call_args.args[1]()
             self.assertFalse(self.models._history)
 
+    @patch("heybox.models.Timer")
+    def test_reset_drops_model_history_and_pending_timer(self, timer):
+        self.models.reply("旧问题")
+        self.models.reset()
+        timer.return_value.cancel.assert_called_once()
+        self.models.reply("新问题")
+        messages = json.loads(self.server.calls[-1][2])["messages"]
+        self.assertEqual(messages[1:], [{"role": "user", "content": "新问题"}])
+
     def test_bad_configs(self):
         for url in ["http://localhost:8000/v1", "http://[::1]:11434/v1", "https://example.org/v1"]:
             Endpoint(url, "x")

@@ -43,9 +43,10 @@
     </div>
     <div class="examples">
       <h3>试着说</h3>
-      <p>“为什么天空是蓝色的？”</p>
+      <p id="example">“为什么天空是蓝色的？”</p>
       <p>“播放《歌名》”</p>
-      <p>“暂停音乐”　“继续播放”</p>
+      <p>“声音小一点”　“再小一点”</p>
+      <p>“音乐静音”　“取消静音”</p>
     </div>
   </aside>
   <form id="settings" autocomplete="off">
@@ -62,17 +63,35 @@
         <label>音箱<select id="speaker" name="speaker"></select></label>
         <p id="deviceInfo" class="warning"></p>
         <label>唤醒词<select id="wake" name="wake"></select></label>
-        <label>播放音量 <output id="level" for="volume"></output>
+        <label>启动音量 <output id="level" for="volume"></output>
           <input type="range" id="volume" name="volume" min="1" max="100">
         </label>
+        <p>语音只调节音乐，提示音和回答保持启动音量。重新开启麦克风后恢复设置值。</p>
         <label class="check"><input type="checkbox" name="autorun">应用启动时自动开启麦克风</label>
       </section>
       <section id="models" hidden>
         <h2>语音与对话</h2>
-        <p>内置中文识别和合成。问答需连接对话模型，可使用 NAS 上的 Ollama 或兼容 OpenAI 的云端服务。</p>
+        <p>点歌和音量由 HeyBox 本地处理。普通话识别和中文合成默认在 NAS 上运行。</p>
+        <label>问答方式
+          <select name="dialog">
+            <option value="model">直连模型 · 本机或云端</option>
+            <option value="openclaw">OpenClaw · 独立语音助手</option>
+            <option value="off">关闭问答 · 只用本地控制</option>
+          </select>
+        </label>
+        <div id="gateway" hidden>
+          <p class="warning">用“问助手”开头提问。任何能被听见的人都可能调用助手。请连接禁用高危工具的独立网关，切勿填入日常网关的管理员令牌。</p>
+          <label>网关地址<input name="agent_url" spellcheck="false" inputmode="url"></label>
+          <div class="pair">
+            <label>语音助手标识<input name="agent_model" spellcheck="false"></label>
+            <div id="agentSecret"></div>
+          </div>
+          <button type="button" id="probe" class="secondary">检查已保存的助手</button>
+          <p>只查询助手列表。请另行核对权限和对话端点。</p>
+        </div>
         <div id="providers"></div>
         <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
-        <p>更换地址会移除对应的旧密钥。云端识别会接收指令录音，对话服务接收文本和近期上下文，合成服务接收回答。</p>
+        <p>更换地址或助手标识后请重填密钥。外部识别服务接收指令录音，对话服务接收问题，合成服务接收待朗读文本。</p>
       </section>
       <section id="music" hidden>
         <h2>连接音桥</h2>

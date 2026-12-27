@@ -94,10 +94,26 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(settings.load(), {**settings.DEFAULTS, **CREDS, "music_username": "user",
                                            "volume": 22, "wake": settings.WORDS[-1]})
         data = self.request("/save", payload={"chat_url": "https://example.org/v1", "asr_key": ""})
-        self.assertEqual(set(data["saved"]), {"tts_key", "music_password"})
+        self.assertEqual(set(data["saved"]), {"tts_key", "music_password", "agent_key"})
         self.assertEqual(settings.load()["chat_key"], "")
         self.request("/save", payload={"music_username": "", "music_password": ""})
-        self.assertEqual(self.request("/settings")["saved"], ["tts_key"])
+        self.assertEqual(set(self.request("/settings")["saved"]), {"tts_key", "agent_key"})
+
+    def test_agent_is_opt_in_and_probe_uses_saved_target_only(self):
+        self.request("/agent-check", 403, {}, auth=())
+        self.request("/agent-check", 400, {})
+        self.request("/save", 400, {"dialog": "openclaw"})
+        self.request("/save", 400, {"dialog": "invalid"})
+        self.request("/save", payload={"dialog": "openclaw", "agent_key": CREDS["agent_key"]})
+        with patch.object(settings.Endpoint, "list_models", return_value=b'{"data":[{"id":"openclaw/heybox"}]}') as lookup, \
+                patch.object(settings.Endpoint, "post") as post:
+            self.request("/agent-check", payload={"agent_model": "openclaw/main"})
+            lookup.assert_called_once()
+            post.assert_not_called()
+        self.request("/save", 400, {"agent_model": "openclaw/other"})
+        self.request("/save", payload={"dialog": "off", "agent_url": "https://example.org/v1"})
+        self.assertFalse(settings.load()["agent_key"])
+        self.assertFalse(settings.load()["chat_key"])
 
     def test_rejected_settings_leave_previous_file_intact(self):
         self.request("/save", payload={"volume": 24})

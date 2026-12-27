@@ -15,6 +15,7 @@ import sherpa_onnx
 import webrtcvad
 
 from .settings import KEYWORDS
+from .volume import Volume
 
 RATE = 16000
 FRAME = 320  # 20 ms of mono, signed 16-bit PCM
@@ -139,6 +140,7 @@ class Player:
     """Decode on demand. A prompt temporarily owns output without losing song position."""
     def __init__(self, volume):
         self.gain = volume / 100
+        self.music_volume = Volume(volume)
         self.lock = threading.Lock()
         self.done = threading.Event()
         self.paused = self.duck = False
@@ -161,6 +163,17 @@ class Player:
         with self.lock:
             self.song, self.paused = None, False
 
+    def adjust_music(self, command):
+        with self.lock:
+            self.music_volume.apply(command)
+            if self.music_volume.limited:
+                return f"一次最多调高二十，已调到百分之{self.music_volume.level}。"
+
+    def music_level(self):
+        with self.lock:
+            volume = self.music_volume
+            return "已静音" if volume.muted else f"{volume.level}%"
+
     def say(self, data):
         source = self.decode(data)
         with self.lock:
@@ -178,6 +191,7 @@ class Player:
             with self.lock:
                 source = self.prompt or (None if self.paused or self.duck else self.song)
                 if source:
+                    gain = self.gain if source is self.prompt else self.music_volume.gain
                     try:
                         chunk = source.send(count)
                     except (StopIteration, ma.DecodeError, ma.MiniaudioError) as exc:
@@ -189,7 +203,7 @@ class Player:
                         else:
                             self.song = None
             if chunk is not None:
-                pcm = (np.frombuffer(chunk, dtype="<i2") * self.gain).astype("<i2").tobytes()
+                pcm = (np.frombuffer(chunk, dtype="<i2") * gain).astype("<i2").tobytes()
             else:
                 pcm = bytes(count * 4)
             count = yield pcm.ljust(count * 4, b"\0")

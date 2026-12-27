@@ -8,7 +8,7 @@ import wave
 
 import numpy as np
 
-from heybox import assistant, audio, settings
+from heybox import assistant, audio, harness, settings
 from heybox.models import ModelError
 from heybox.music import MusicError, Track
 
@@ -159,7 +159,7 @@ class AssistantTest(unittest.TestCase):
             ("如何暂停音乐？", ("chat", "如何暂停音乐？")),
         ]:
             with self.subTest(phrase=phrase):
-                self.assertEqual(assistant.intent(phrase), result)
+                self.assertEqual(harness.intent(phrase), result)
 
     def test_local_commands_skip_chat_and_preserve_queue(self):
         self.box.execute("请播放测试")
@@ -169,9 +169,9 @@ class AssistantTest(unittest.TestCase):
         self.box.execute("继续")
         self.assertFalse(self.player.paused)
         self.box.execute("上一首")
-        self.assertEqual(self.box.index, 1)
+        self.assertEqual(self.box.harness.index, 1)
         self.box.execute("下一首")
-        self.assertEqual(self.box.index, 0)
+        self.assertEqual(self.box.harness.index, 0)
         a, b = self.music.search.return_value
         self.assertEqual(self.music.download.call_args_list, [call(a), call(b), call(a)])
         previous = self.player.song
@@ -179,14 +179,14 @@ class AssistantTest(unittest.TestCase):
         with self.assertRaises(MusicError):
             self.box.execute("切歌")
         self.assertIs(self.player.song, previous)
-        self.assertEqual(self.box.index, 0)
+        self.assertEqual(self.box.harness.index, 0)
         self.music.search.return_value = []
         with self.assertRaises(MusicError):
             self.box.execute("播放找不到的曲目")
         self.assertIs(self.player.song, previous)
         self.box.execute("停止")
         self.assertIsNone(self.player.song)
-        self.assertFalse(self.box.tracks)
+        self.assertFalse(self.box.harness.tracks)
         with self.assertRaises(MusicError):
             self.box.execute("继续播放")
         self.models.reply.assert_not_called()

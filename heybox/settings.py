@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .agent import OpenClaw
 from .models import Endpoint, Models
 from .music import Music
 
@@ -14,11 +15,18 @@ DEFAULTS = {
     "local_asr": True, "local_tts": True,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
+    "dialog": "model", "agent_url": "http://127.0.0.1:18789/v1",
+    "agent_model": "openclaw/heybox", "agent_key": "",
     "tts_url": "http://127.0.0.1:8091/v1", "tts_model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "tts_key": "", "voice": "vivian",
     "music_url": "http://127.0.0.1:14040", "music_username": "", "music_password": "",
 }
-SECRETS = {"asr_key", "chat_key", "tts_key", "music_password"}
+SECRETS = {"asr_key", "chat_key", "tts_key", "music_password", "agent_key"}
+
+
+def agent(config):
+    target = Endpoint(config["agent_url"], config["agent_model"], config["agent_key"])
+    return OpenClaw(target) if config["dialog"] == "openclaw" else None
 
 
 def models(config):
@@ -51,10 +59,14 @@ def merge(old, changes):
     for key in SECRETS:
         url = key.split("_")[0] + "_url"
         if key not in changes and (old[url] != cfg[url] or (
-                key == "music_password" and old["music_username"] != cfg["music_username"])):
+                key == "music_password" and old["music_username"] != cfg["music_username"]) or (
+                key == "agent_key" and old["agent_model"] != cfg["agent_model"])):
             cfg[key] = ""  # Never carry an old secret to a new service.
     if not 1 <= cfg["volume"] <= 100 or cfg["wake"] not in WORDS or not cfg["voice"].strip():
         raise ValueError("请检查音量、唤醒词及合成音色")
+    if cfg["dialog"] not in ("model", "openclaw", "off"):
+        raise ValueError("请选择对话方式")
+    agent(cfg)
     models(cfg)
     if cfg["music_password"] or cfg["music_username"]:
         music(cfg)

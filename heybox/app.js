@@ -38,14 +38,22 @@ function addField(parent, title, name, secret = false) {
   parent.prepend(label);
 }
 function updateModes() {
+  const mode = field("dialog").value;
+  $("group-chat").hidden = mode !== "model";
+  $("gateway").hidden = mode !== "openclaw";
+  $("example").hidden = mode === "off";
+  $("example").textContent = mode === "openclaw" ?
+    "“问助手，为什么天空是蓝色的？”" : "“为什么天空是蓝色的？”";
   for (const key of ["asr","tts"]) {
     const local = field("local_" + key).checked;
     $("api-" + key).hidden = local;
     if (key === "tts") $("voiceField").hidden = local;
   }
 }
+field("dialog").onchange = updateModes;
 for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语音合成"]]) {
   const group = document.createElement("div");
+  group.id = "group-" + key;
   group.className = "provider";
   const pair = document.createElement("div");
   pair.className = "pair";
@@ -74,6 +82,7 @@ for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语
   $("providers").append(group);
 }
 addField($("musicSecret"), "密码", "music_password", true);
+addField($("agentSecret"), "独立网关凭据", "agent_key", true);
 
 async function api(route, data) {
   const options = data === undefined ? {} : {
@@ -94,6 +103,7 @@ function controls() {
   $("toggle").disabled = busy || (!running && (!ready || dirty));
   $("toggle").textContent = running ? "关闭麦克风" : "开启麦克风";
   $("ping").disabled = dirty;
+  $("probe").disabled = dirty;
 }
 function markDirty() {
   dirty = true;
@@ -189,6 +199,7 @@ form.onsubmit = event => {
 $("refresh").onclick = () => task(refresh);
 $("toggle").onclick = () => task(async () => state(await api(running ? "stop" : "start", {})));
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+$("probe").onclick = () => task(async () => { await api("agent-check", {}); note("已找到语音助手，尚未发起对话"); });
 async function poll() {
   if (!busy) {
     try {

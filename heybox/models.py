@@ -48,6 +48,12 @@ class Endpoint:
 
     def post(self, label: str, route: str, body: bytes, content_type: str,
              limit: int = 1 << 20) -> bytes:
+        return self._request(label, "POST", route, body, content_type, limit, 60)
+
+    def list_models(self) -> bytes:
+        return self._request("助手目录", "GET", "/models", None, "application/json", 1 << 20, 8)
+
+    def _request(self, label, method, route, body, content_type, limit, timeout):
         # Direct connections neither consult proxy environment variables nor follow redirects.
         url = urlsplit(self.base_url)
         secure = url.scheme == "https"
@@ -57,8 +63,8 @@ class Endpoint:
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         try:
-            with closing(transport(host, url.port, timeout=60)) as conn:
-                conn.request("POST", url.path.rstrip("/") + route, body, headers)
+            with closing(transport(host, url.port, timeout=timeout)) as conn:
+                conn.request(method, url.path.rstrip("/") + route, body, headers)
                 with conn.getresponse() as response:
                     if response.status != 200:
                         raise ModelError(f"{label}服务返回 HTTP {response.status}")
@@ -94,15 +100,27 @@ class Models:
         self.voice = voice
         self._history: deque[tuple[float, str, str]] = deque(maxlen=4)
         self._lock = Lock()
+        self._timer = None
+
+    def reset(self):
+        with self._lock:
+            self._history.clear()
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
 
     def _expire(self):
         # A single timer drops expired dialogue even when the speaker is idle.
         with self._lock:
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
             now = monotonic()
             while self._history and self._history[0][0] <= now:
                 self._history.popleft()
             if self._history:
                 timer = Timer(self._history[0][0] - now, self._expire)
+                self._timer = timer
                 timer.daemon = True
                 timer.start()
 

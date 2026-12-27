@@ -4,6 +4,8 @@
 
 ## 同类项目
 
+关于现有智能体、开源语音模块和 HeyPlay 的追加调研见[音箱控制与外部 Agent](agents.md)。下表保留最初针对 Linux 语音助手的比较。
+
 | 项目 | 现成能力 | 对 HeyBox 的取舍 |
 | --- | --- | --- |
 | [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) · [行为说明](https://github.com/OHF-Voice/linux-voice-assistant/blob/main/docs/behavior.md) | Linux 音频设备、本地唤醒、播放时降低音乐音量、接入 Home Assistant Assist | **最接近直连硬件的体验**。借鉴播放状态切换。已有 HA 的家庭可以优先试这条路线，独立音箱没必要先部署 HA |

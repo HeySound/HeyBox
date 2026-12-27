@@ -7,6 +7,7 @@ export TRIM_PKGETC="$work/etc" TRIM_PKGTMP="$work/tmp" TRIM_PKGVAR="$work/var"
 export TRIM_APPDEST="$work/app" TRIM_TEMP_LOGFILE="$work/err"
 mkdir "$TRIM_APPDEST" "$TRIM_PKGETC" "$TRIM_PKGTMP" "$TRIM_PKGVAR"
 cp -R app/heybox app/lifecycle.py "$TRIM_APPDEST/"
+test -s "$TRIM_APPDEST/heybox/hermes-satellite-LICENSE.txt"
 cleanup() {
     ./cmd/main stop || :
     rm -rf "$work"
@@ -23,10 +24,10 @@ request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
-request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25}' >/dev/null
+request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off"}' >/dev/null
 ./cmd/main stop
 test ! -e "$TRIM_APPDEST/app.sock"
 ./cmd/main start
-request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["volume"] == 25'
+request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["dialog"] == "off"'
 ./cmd/main stop
 echo "HeyBox panel + lifecycle OK"

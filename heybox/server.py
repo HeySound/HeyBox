@@ -158,6 +158,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/ping":
             settings.music(settings.load()).ping()
             return {"ok": True}
+        if route == "/agent-check":
+            client = settings.agent(settings.load())
+            if client is None:
+                raise PanelError("请先选择并保存 OpenClaw")
+            client.check()
+            return {"ok": True}
         with worker.lock:
             if route == "/save":
                 if worker.status()["running"]:
