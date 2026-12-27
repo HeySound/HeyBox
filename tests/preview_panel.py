@@ -50,7 +50,9 @@ class Handler(server.Handler):
             return {"matched": True, "first_ms": 2450, "followup_ms": 1810}
         if route == "/audio-check":
             return {**dict.fromkeys(server.PROBE_FLAGS, True), "volume": 15,
-                    "capture_ms": 5600, "peak": 1250, "rms": 130, "chat_ms": 2400}
+                    "capture_ms": 5600, "peak": 1250, "rms": 130, "chat_ms": 2400,
+                    "floor_rms": 12, "lag_ms": 180, "correlation": 560, "rechecked": False,
+                    "aligned_wake": False, "aligned_question": False}
         if route in ("/ping", "/agent-check"):
             return {"ok": True}
         if route == "/preview":

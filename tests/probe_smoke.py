@@ -72,10 +72,34 @@ def check(word):
         report = json.loads(stream.getvalue())
         models.reply.assert_called_once_with(QUESTION)
     assert report["volume"] == 15 and report["peak"] > 0 and output.nonzero, report
-    assert all(flag for flag in report.values() if type(flag) is bool), report
+    assert all(flag for key, flag in report.items() if type(flag) is bool
+               and key not in ("rechecked", "aligned_wake", "aligned_question")), report
+    assert abs(report["lag_ms"] - 180) <= 2 and not report["rechecked"], report
     print(word, "capture", report["capture_ms"], "ms, answer frames", output.nonzero)
+
+
+def check_weak_return():
+    from heybox import probe
+
+    detector = probe._PresetWake()
+    for word in settings.WORDS:
+        sample = probe._sample(detector, [word], {})
+        x = np.frombuffer(sample[1], dtype="<i2").astype(np.float64)
+        weak = np.rint(218 * x / np.max(np.abs(x))).astype("<i2").tobytes()
+        for ms in range(0, 361, 60):
+            pcm = bytes(32 * ms) + weak + bytes(32 * (480 - ms))
+            flags = dict(stimulus_played=True, capture_complete=True)
+            probe._diagnose(pcm, sample, detector, flags)
+            assert flags["reference_found"] and flags["lag_ms"] == ms, flags
+            assert flags["peak"] == 218, flags
+            if flags.get("rechecked"):
+                assert flags["aligned_wake"] and flags["aligned_question"], flags
+            else:
+                assert flags["acoustic_wake"] and flags["acoustic_question"], flags
+        print(word, "synthetic peak 218, seven delays OK")
 
 
 if __name__ == "__main__":
     for phrase in settings.WORDS:
         check(phrase)
+    check_weak_return()

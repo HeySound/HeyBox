@@ -13,6 +13,9 @@ from heybox.wakewords import KEYWORDS
 
 QUESTION = "为什么天空是蓝色的"
 FRAME_BYTES = audio.FRAME * 2
+TAIL_FRAMES = 24
+# A diagnostic gate for a repeat analysis of the same PCM, never a wake threshold.
+MIN_CORRELATION = 180
 
 
 class _PresetWake(audio.Wake):
@@ -87,7 +90,7 @@ def _loopback(config, data, flags):
     player = audio.Player(flags["volume"])
     recorder = audio.Recorder()
     pcm = bytearray()
-    wanted = len(data) + 24 * FRAME_BYTES
+    wanted = len(data) + TAIL_FRAMES * FRAME_BYTES
     with ExitStack() as stack:
         try:
             audio.open_devices(stack, config, recorder, player)
@@ -108,8 +111,63 @@ def _loopback(config, data, flags):
     return pcm
 
 
-def _acoustic(config, detector, sample, flags):
+def _alignment(reference, capture):
+    """Best nonnegative lag in samples and absolute normalized correlation per mille."""
+    x = np.frombuffer(reference, dtype="<i2").astype(np.float64)
+    y = np.frombuffer(capture, dtype="<i2").astype(np.float64)
+    last = min(len(y) - len(x), TAIL_FRAMES * audio.FRAME)
+    if not len(x) or last < 0:
+        return 0, 0
+    y = y[:len(x) + last]
+    x -= x.mean()
+    y -= y.mean()
+    power = np.sum(x * x)
+    if power < 1:
+        return 0, 0
+    # Only full overlaps count. Normalize each window separately so a quiet
+    # capture cannot appear to match just because a nearby sample is loud.
+    size = 1 << (len(x) + len(y) - 2).bit_length()
+    cross = np.fft.irfft(np.fft.rfft(y, size) * np.fft.rfft(x, size).conj(), size)[:last + 1]
+    integral = np.concatenate(([0.], np.cumsum(y * y)))
+    energy = integral[len(x):] - integral[:last + 1]
+    scores = np.abs(cross) / np.sqrt(power * np.maximum(1, energy))
+    offset = int(np.argmax(scores))
+    return offset, min(1000, round(1000 * float(scores[offset])))
+
+
+def _diagnose(pcm, sample, detector, flags):
     word, data, start, stop = sample
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    flags["peak"] = int(np.max(np.abs(samples)))
+    flags["rms"] = int(np.sqrt(np.mean(samples ** 2)))
+    # The synthetic sample has a 500 ms silent lead-in.
+    flags["floor_rms"] = int(np.sqrt(np.mean(samples[:audio.RATE // 3] ** 2)))
+    if not flags["stimulus_played"]:
+        return
+    flags["acoustic_wake"] = detector.detected(pcm[:stop], word)
+    flags["acoustic_question"] = _exact(pcm[start:])
+    if not flags["capture_complete"]:
+        return
+    lag, score = _alignment(data, pcm)
+    flags["correlation"] = score
+    if score < MIN_CORRELATION:
+        return
+    flags["reference_found"] = True
+    flags["lag_ms"] = round(1000 * lag / audio.RATE)
+    if flags["acoustic_wake"] and flags["acoustic_question"]:
+        return
+    # Re-analyze only captured samples, never mix in reference audio. Keep
+    # the raw outcomes even when the post-processed diagnostics succeed.
+    aligned = samples[lag:lag + len(data) // 2]
+    gain = min(4, 32767 // max(1, flags["peak"]))
+    enhanced = (aligned * max(1, gain)).astype("<i2").tobytes()
+    flags["rechecked"] = True
+    flags["aligned_wake"] = detector.detected(enhanced[:stop], word)
+    flags["aligned_question"] = _exact(enhanced[start:])
+
+
+def _acoustic(config, detector, sample, flags):
+    data = sample[1]
     # A native device open/close can hang even when the callback queue is bounded.
     if __name__ == "__main__":
         signal.alarm(10)
@@ -121,13 +179,8 @@ def _acoustic(config, detector, sample, flags):
     if not pcm:
         return
     try:
-        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-        flags["peak"] = int(np.max(np.abs(samples)))
-        flags["rms"] = int(np.sqrt(np.mean(samples ** 2)))
-        if flags["stimulus_played"]:
-            flags["acoustic_wake"] = detector.detected(pcm[:stop], word)
-            flags["acoustic_question"] = _exact(pcm[start:])
-    except Exception:
+        _diagnose(pcm, sample, detector, flags)
+    except (ValueError, RuntimeError, ArithmeticError):
         pass
 
 
@@ -160,6 +213,8 @@ def run(config):
                  devices_opened=False, devices_closed=False, stimulus_played=False,
                  capture_complete=False, capture_ms=0, peak=0, rms=0,
                  acoustic_wake=False, acoustic_question=False,
+                 floor_rms=0, correlation=0, lag_ms=0, reference_found=False,
+                 rechecked=False, aligned_wake=False, aligned_question=False,
                  chat_attempted=False, chat_ok=False, chat_ms=0, answer_tts=False,
                  answer_played=False)
     try:

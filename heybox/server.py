@@ -21,9 +21,10 @@ PREFIX = "/app/heybox"
 ROOT = Path(__file__).parent
 ASSETS = {"": ("index.html", "text/html"), "/": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
-PROBE_NUMBERS = {"volume", "capture_ms", "peak", "rms", "chat_ms"}
+PROBE_NUMBERS = {"volume", "capture_ms", "peak", "rms", "chat_ms", "floor_rms", "correlation", "lag_ms"}
 PROBE_FLAGS = {"config_ok", "digital_wake", "digital_question", "devices_opened", "devices_closed",
                "stimulus_played", "capture_complete", "acoustic_wake", "acoustic_question",
+               "reference_found", "rechecked", "aligned_wake", "aligned_question",
                "chat_attempted", "chat_ok", "answer_tts", "answer_played"}
 
 

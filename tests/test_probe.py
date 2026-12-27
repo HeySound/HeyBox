@@ -59,6 +59,8 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(set(report), {
             "config_ok", "digital_wake", "digital_question", "volume", "devices_opened",
             "devices_closed", "stimulus_played", "capture_complete", "capture_ms", "peak",
+            "floor_rms", "correlation", "lag_ms", "reference_found", "rechecked",
+            "aligned_wake", "aligned_question",
             "rms", "acoustic_wake", "acoustic_question", "chat_attempted", "chat_ok",
             "chat_ms", "answer_tts", "answer_played",
         })
@@ -170,6 +172,30 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(report["devices_opened"] and report["devices_closed"])
         self.assertFalse(report["capture_complete"] or report["acoustic_question"])
         self.assertEqual(self.events, ["open", "close", "chat"])
+
+    def test_offline_recheck_never_replaces_raw_results_or_sends_room_text(self):
+        self.transcribe.side_effect = [probe.QUESTION, "无关室内语音", probe.QUESTION]
+        self.detect.side_effect = [True, False, True]
+        with patch.object(probe, "_alignment", return_value=(160, 380)):
+            report = self.probe()
+        self.assertEqual((report["lag_ms"], report["correlation"]), (10, 380))
+        self.assertTrue(report["reference_found"] and report["rechecked"])
+        self.assertFalse(report["acoustic_wake"] or report["acoustic_question"])
+        self.assertTrue(report["aligned_wake"] and report["aligned_question"])
+        self.assertEqual(self.detect.call_args.args[0][:2], b"\xd0\x00")
+        self.post.assert_called_once()
+        self.assertEqual(json.loads(self.post.call_args.args[2])["messages"][-1]["content"],
+                         probe.QUESTION)
+
+    def test_low_correlation_skips_diagnostic_and_hides_unreliable_lag(self):
+        self.transcribe.side_effect = [probe.QUESTION, ""]
+        self.detect.side_effect = [True, False]
+        with patch.object(probe, "_alignment", return_value=(3400, 32)):
+            report = self.probe()
+        self.assertEqual((report["lag_ms"], report["correlation"]), (0, 32))
+        self.assertFalse(report["reference_found"] or report["rechecked"])
+        self.assertEqual(self.transcribe.call_count, 2)
+        self.assertEqual(self.detect.call_count, 2)
 
     def test_partial_open_failure_releases_devices_without_network(self):
         def fail(stack, *args):

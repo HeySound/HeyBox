@@ -478,15 +478,22 @@ $("audioCheck").onclick = () => task(async () => {
       return note("合成样本未通过本地识别。未打开设备或发送问题，请重试。", true);
     if (!r.devices_opened || !r.devices_closed)
       return note("设备录放异常，已结束自检。请检查连接和占用情况。未发送问题。", true);
-    const capture = r.capture_complete ? "采集 " + r.capture_ms + " ms，峰值 " + r.peak : "采集未完成";
+    const capture = r.capture_complete ? "采集 " + r.capture_ms + " ms，峰值 " + r.peak +
+      "，背景 / 全程 RMS " + r.floor_rms + " / " + r.rms : "采集未完成";
     const test = "测试音" + (r.stimulus_played ? "已输出" : "输出失败");
-    const acoustic = r.capture_complete && r.peak < 8 ?
-      "输入接近静音，请检查设备电源、静音键与 USB 接收器" :
-      "麦克风回录" + (r.acoustic_wake ? "唤醒命中" : "唤醒未命中") +
-      (r.acoustic_question ? "、问题匹配" : "、问题未匹配");
+    const match = (wake, question) => (wake ? "唤醒命中" : "唤醒未命中") +
+      (question ? "、问题匹配" : "、问题未匹配");
+    const acoustic = r.stimulus_played ? "原始回录" + match(r.acoustic_wake, r.acoustic_question) : "";
+    const score = (r.correlation / 1000).toFixed(3);
+    const reference = !r.stimulus_played || !r.capture_complete ? "" :
+      r.peak < 8 ? "输入接近静音，请检查硬件开关" :
+      r.reference_found ? "波形相关度 " + score + "，估计延迟 " + r.lag_ms + " ms" :
+      "波形相关度 " + score + "，无法确认收到测试音，请检查输入模式和麦克风";
+    const aligned = r.rechecked ? "仅离线对齐复核" + match(r.aligned_wake, r.aligned_question) : "";
     const answer = r.chat_ok ? "问答 " + (r.chat_ms / 1000).toFixed(2) + " 秒" : "问答未通过";
     const playback = r.answer_played ? "播报已写入输出设备" : "播报未完成";
-    note([test, capture, acoustic, answer, playback].join("。") + "。请现场确认听感。",
+    note([test, capture, acoustic, reference, aligned, answer, playback].filter(Boolean).join("。") +
+      "。请现场确认听感。",
       !(r.stimulus_played && r.capture_complete && r.acoustic_wake && r.acoustic_question && r.answer_played));
   } finally {
     $("audioCheck").hidden = false;

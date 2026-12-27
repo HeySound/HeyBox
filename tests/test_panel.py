@@ -23,6 +23,8 @@ CREDS = {name: "stub-" + name for name in settings.SECRETS}
 PROBE = dict(config_ok=True, digital_wake=True, digital_question=True, volume=15,
              devices_opened=True, devices_closed=True, stimulus_played=True,
              capture_complete=True, capture_ms=5000, peak=3200, rms=300,
+             floor_rms=15, correlation=55, lag_ms=0, reference_found=False,
+             rechecked=False, aligned_wake=False, aligned_question=False,
              acoustic_wake=False, acoustic_question=False, chat_attempted=True,
              chat_ok=True, chat_ms=1420, answer_tts=True, answer_played=True)
 
