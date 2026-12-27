@@ -57,75 +57,157 @@ function Get-HeyBoxPrivateInterface {
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     foreach ($name in 'Private','Public','Domain') {
         $p = @($profiles | Where-Object { $_.Name -eq $name })
-        if ($p.Count -ne 1 -or $p[0].Enabled -ne 'True' -or $p[0].DefaultInboundAction -ne 'Block' -or
+        if ($p.Count -ne 1 -or [string]$p[0].Enabled -ne 'True' -or $p[0].DefaultInboundAction -ne 'Block' -or
             ($p[0].DisabledInterfaceAliases | Where-Object { $_ -and $_ -ne 'NotConfigured' }) -or
-            $p[0].AllowLocalFirewallRules -eq 'False' -or
-            ($name -eq 'Private' -and $p[0].AllowInboundRules -eq 'False')) {
+            [string]$p[0].AllowLocalFirewallRules -eq 'False' -or
+            ($name -eq 'Private' -and [string]$p[0].AllowInboundRules -eq 'False')) {
             throw "无法确认 $name 防火墙开启、默认阻止入站且接受本机规则。"
         }
     }
     return $local[0].InterfaceAlias
 }
 
-function Assert-HeyBoxPolicy([switch]$BeforeSetup) {
+function Get-HeyBoxProgram($Rule) {
+    $apps = @($Rule | Get-NetFirewallApplicationFilter)
+    if ($apps.Count -ne 1) { throw "无法核实防火墙应用筛选器 $($Rule.Name)。" }
+    # Windows PowerShell exposes Program as an alias for the CIM field AppPath.
+    $path = $apps[0].AppPath
+    if (-not $path) { $path = $apps[0].Program }
+    if ($path) { return [Environment]::ExpandEnvironmentVariables($path.Trim('"')) }
+}
+
+function Assert-HeyBoxPolicy([switch]$BeforeSetup, [string[]]$InstalledRules = @()) {
     $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore)
     if (-not $rules.Count) { throw '无法读取生效的防火墙策略。' }
     if ($BeforeSetup) {
         $names = @($rules.Name) + @((Get-NetFirewallRule -PolicyStore PersistentStore).Name)
         if ($defaultRule -in $names -or ($names -like "$prefix*")) { throw '已有 OpenSSH 或 HeyBox 规则，未改动。' }
     }
+    $conflicts = @()
     foreach ($rule in $rules) {
-        if ($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound') { continue }
+        if ([string]$rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound') { continue }
         if (-not $BeforeSetup -and $rule.Name -eq $guard) { continue }
-        $filter = $rule | Get-NetFirewallPortFilter
+        if (-not $BeforeSetup -and $rule.Name -in $InstalledRules) { continue }
+        $filters = @($rule | Get-NetFirewallPortFilter)
+        if ($filters.Count -ne 1 -or -not $filters[0].Protocol) {
+            throw "无法核实防火墙端口筛选器 $($rule.Name)。"
+        }
+        $filter = $filters[0]
         if ($filter.Protocol -notin 'TCP','6','Any','256') { continue }
-        foreach ($port in $filter.LocalPort) {
+        $ports = @(($filter.LocalPort -join ',') -split ',\s*')
+        $allPorts = $ports -contains 'Any' -or $ports -contains ''
+        $explicit = $false
+        foreach ($port in $ports) {
             if ($port -eq '22' -or ($port -match '^(\d+)-(\d+)$' -and
                 [int]$Matches[1] -le 22 -and [int]$Matches[2] -ge 22)) {
-                throw "已有 TCP 22 规则，请先核对 $($rule.Name)。"
+                $explicit = $true
             }
-            if ($port -ne 'Any') { continue }
-            # Unrelated per-app and per-service rules with LocalPort=Any cannot cover sshd.
-            $app = $rule | Get-NetFirewallApplicationFilter
-            if (($app.Package -and $app.Package -ne 'Any') -or
-                ($app.Program -and $app.Program -ne 'Any' -and $app.Program -notmatch '(^|\\)sshd\.exe$')) { continue }
-            $service = ($rule | Get-NetFirewallServiceFilter).Service
-            if ($service -and $service -notin 'Any','sshd') { continue }
-            throw "已有可匹配 SSH 的全端口规则，请先核对 $($rule.Name)。"
         }
+        if ($explicit) { $conflicts += "TCP 22 端口或范围  $($rule.Name)"; continue }
+        if (-not $allPorts) { continue }
+
+        # A package capability can appear as Any even in the application filter.
+        # Never whitelist a display name. Explicit sshd blocks take precedence over
+        # ordinary allows, but not over authenticated IPsec exceptions.
+        $security = @($rule | Get-NetFirewallSecurityFilter)
+        if ($security.Count -ne 1 -or [string]$security[0].OverrideBlockRules -notin 'False','0' -or
+            [string]$rule.Action -notin 'Allow','Block','2','4') {
+            $conflicts += "规则可能覆盖阻断  $($rule.Name)"
+            continue
+        }
+        $program = Get-HeyBoxProgram $rule
+        $service = ($rule | Get-NetFirewallServiceFilter).Service
+        if ($program -match '(^|\\)sshd\.exe$' -or $service -eq 'sshd') {
+            $conflicts += "已有 sshd 规则  $($rule.Name)"
+        } elseif ([string]$rule.Action -in 'Block','4' -and
+            (-not $program -or $program -eq 'Any') -and (-not $service -or $service -eq 'Any')) {
+            $conflicts += "已有全端口阻断  $($rule.Name)"
+        }
+    }
+    if ($conflicts.Count) {
+        foreach ($description in $conflicts) { Write-Warning $description }
+        throw "发现 $($conflicts.Count) 条需核对的防火墙规则。请保留现有规则。"
     }
 }
 
-function Add-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
-    New-NetFirewallRule -Name $Name -DisplayName $Name -Direction Inbound -Enabled True -Action $Action -Protocol TCP -LocalPort 22 @Scope | Out-Null
+function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     $rule = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name $Name)
-    if ($rule.Count -ne 1 -or $rule[0].Enabled -ne 'True' -or $rule[0].Direction -ne 'Inbound' -or
+    if ($rule.Count -ne 1 -or [string]$rule[0].Enabled -ne 'True' -or $rule[0].Direction -ne 'Inbound' -or
         $rule[0].Action -ne $Action) {
         throw "未能确认规则生效 $Name。"
     }
     # A block for Domain and Public can legitimately be dormant on a private LAN.
     # Never accept an inactive installation guard, source restriction or allow rule.
     $inactiveBlock = $false
+    $reason = @($rule[0].EnforcementStatus | Select-Object -Unique) -join ','
+    $profiles = @(([string]$rule[0].Profile -split ',\s*') | Sort-Object)
     if ($Name -eq ($prefix + 'OtherNetworks') -and $Action -eq 'Block') {
-        $profiles = @(([string]$rule[0].Profile -split ',\s*') | Sort-Object)
         if (($profiles -join ',') -ne 'Domain,Public') { throw "阻断规则的网络范围不符 $Name。" }
-        $reasons = @($rule[0].EnforcementStatus | Select-Object -Unique)
-        $inactiveBlock = $rule[0].PrimaryStatus -eq 'Inactive' -and ($reasons -join ',') -eq 'ProfileInactive'
+        $inactiveBlock = [string]$rule[0].PrimaryStatus -in 'OK','Inactive' -and
+            $reason -in 'ProfileInactive','InactiveProfile','5'
+    } elseif (($profiles -join ',') -ne ($Scope.Profile -join ',')) {
+        throw "规则的网络范围不符 $Name。"
     }
-    if ($rule[0].PrimaryStatus -ne 'OK' -and -not $inactiveBlock) {
+    if (($rule[0].PrimaryStatus -ne 'OK' -or $reason -notin 'Full','1') -and -not $inactiveBlock) {
         throw "未能确认规则生效 $Name。状态 $($rule[0].PrimaryStatus) / $($rule[0].EnforcementStatus)"
     }
     $port = $rule | Get-NetFirewallPortFilter
     if ($port.Protocol -notin 'TCP','6' -or ($port.LocalPort -join ',') -ne '22') {
         throw "防火墙端口不符 $Name。"
     }
-    if ($Action -eq 'Allow') {
-        $address = $rule | Get-NetFirewallAddressFilter
-        $interface = $rule | Get-NetFirewallInterfaceFilter
-        if ($rule[0].Profile -ne 'Private' -or ($address.LocalAddress -join ',') -ne $WindowsIP -or
-            ($address.RemoteAddress -join ',') -ne $NasIP -or ($interface.InterfaceAlias -join ',') -ne $adapter) {
-            throw '实际放行范围与指定的两端地址或网卡不一致。'
+    $program = Get-HeyBoxProgram $rule[0]
+    if (($Scope.Program -and $program -ne $Scope.Program) -or
+        (-not $Scope.Program -and $program -and $program -ne 'Any')) {
+        throw "规则的应用程序范围不符 $Name。"
+    }
+    $addresses = @($rule | Get-NetFirewallAddressFilter)
+    if ($addresses.Count -ne 1) { throw "无法核实防火墙地址筛选器 $Name。" }
+    foreach ($field in 'LocalAddress','RemoteAddress') {
+        $expected = @('Any')
+        if ($Scope[$field]) { $expected = @($Scope[$field] | Sort-Object) }
+        $actual = @($addresses[0].$field | Sort-Object)
+        if ($Name -eq ($prefix + 'IPv6') -and $field -eq 'RemoteAddress') {
+            $ends = ($actual -join ',') -split '-'
+            if ($ends.Count -eq 2 -and [ipaddress]$ends[0] -eq [ipaddress]'::2' -and
+                [ipaddress]$ends[1] -eq [ipaddress]'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') { continue }
         }
+        if (($actual -join ',') -ne ($expected -join ',')) {
+            throw "防火墙地址范围不符 $Name / $field。"
+        }
+    }
+    if ($Action -eq 'Allow') {
+        $interface = $rule | Get-NetFirewallInterfaceFilter
+        if (($interface.InterfaceAlias -join ',') -ne $adapter) {
+            throw '实际放行网卡不符。'
+        }
+    }
+}
+
+function Add-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
+    New-NetFirewallRule -Name $Name -DisplayName $Name -Direction Inbound -Enabled True -Action $Action -Protocol TCP -LocalPort 22 @Scope | Out-Null
+    try {
+        Assert-HeyBoxRule $Name $Action $Scope
+    } catch {
+        if ($Name -eq $guard) {
+            # No component installation has started. Undo only our new temporary rule.
+            Write-Warning "临时阻断校验失败，未开始安装。正在撤销 $guard。"
+            Remove-NetFirewallRule -Name $guard -PolicyStore PersistentStore
+        }
+        throw
+    }
+}
+
+function Disable-HeyBoxGeneratedRule {
+    # No rule of this name existed before we installed the Microsoft capability.
+    $createdRules = @(Get-NetFirewallRule -PolicyStore PersistentStore |
+        Where-Object { $_.Name -eq $defaultRule })
+    if ($createdRules.Count -gt 1) { throw '发现多个同名 OpenSSH 规则。' }
+    if ($createdRules.Count -eq 1 -and [string]$createdRules[0].Enabled -ne 'False') {
+        Disable-NetFirewallRule -Name $defaultRule -PolicyStore PersistentStore
+    }
+    if (Get-NetFirewallRule -PolicyStore ActiveStore |
+        Where-Object { $_.Name -eq $defaultRule -and [string]$_.Enabled -ne 'False' }) {
+        throw '系统的 OpenSSH 通用放行规则仍然生效。'
     }
 }
 
@@ -166,7 +248,7 @@ try {
     $attempted = $true
     Write-Host '正在通过 Windows 可选功能安装 OpenSSH Server。'
     $result = Add-WindowsCapability -Online -Name $capability
-    Disable-NetFirewallRule -Name $defaultRule
+    Disable-HeyBoxGeneratedRule
     if ($result.RestartNeeded) { throw 'Windows 要求重启。先保留临时阻断，复核安装状态。' }
     $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='sshd'"
     if ([Environment]::ExpandEnvironmentVariables($service.PathName.Trim('"')) -ne $sshd -or $service.StartMode -ne 'Manual' -or
@@ -174,18 +256,26 @@ try {
     Assert-HeyBoxPolicy
     if ((Get-HeyBoxPrivateInterface) -ne $adapter) { throw '网卡已变更。' }
 
-    Add-HeyBoxRule ($prefix + 'OtherNetworks') 'Block' @{ Profile = @('Domain','Public'); Program = $sshd }
-    Add-HeyBoxRule ($prefix + 'IPv6') 'Block' @{ Profile = 'Any'; Program = $sshd; RemoteAddress = 'Any6' }
-    Add-HeyBoxRule ($prefix + 'OtherSources') 'Block' @{
-        Profile = 'Any'; Program = $sshd; RemoteAddress = @(Get-HeyBoxOtherIPv4 $NasIP)
+    Write-Host '正在核实仅允许 NAS 访问的 SSH 规则。'
+    $scopes = [ordered]@{
+        OtherNetworks = @{ Profile = @('Domain','Public'); Program = $sshd }
+        IPv6 = @{
+            Profile = 'Any'; Program = $sshd
+            RemoteAddress = '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+        }
+        OtherSources = @{
+            Profile = 'Any'; Program = $sshd; RemoteAddress = @(Get-HeyBoxOtherIPv4 $NasIP)
+        }
+        OtherDestinations = @{
+            Profile = 'Any'; Program = $sshd; LocalAddress = @(Get-HeyBoxOtherIPv4 $WindowsIP)
+        }
     }
-    Add-HeyBoxRule ($prefix + 'OtherDestinations') 'Block' @{
-        Profile = 'Any'; Program = $sshd; LocalAddress = @(Get-HeyBoxOtherIPv4 $WindowsIP)
-    }
-    Add-HeyBoxRule $allow 'Allow' @{
+    $nasScope = @{
         Profile = 'Private'; Program = $sshd; InterfaceAlias = $adapter
         LocalAddress = $WindowsIP; RemoteAddress = $NasIP
     }
+    foreach ($key in $scopes.Keys) { Add-HeyBoxRule ($prefix + $key) 'Block' $scopes[$key] }
+    Add-HeyBoxRule $allow 'Allow' $nasScope
 
     $starting = $true
     Start-Service -Name sshd
@@ -206,10 +296,11 @@ try {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $fingerprint = [Convert]::ToBase64String($hash.ComputeHash([Convert]::FromBase64String($Matches[1]))).TrimEnd('=') }
     finally { $hash.Dispose() }
-    if ((Get-HeyBoxPrivateInterface) -ne $adapter -or
-        (Get-NetFirewallRule -PolicyStore ActiveStore -Name $defaultRule).Enabled -ne 'False') {
-        throw '网络或 OpenSSH 默认规则状态已变化。'
-    }
+    $installed = @($allow) + @($scopes.Keys | ForEach-Object { $prefix + $_ })
+    Assert-HeyBoxPolicy -InstalledRules $installed
+    foreach ($key in $scopes.Keys) { Assert-HeyBoxRule ($prefix + $key) 'Block' $scopes[$key] }
+    Assert-HeyBoxRule $allow 'Allow' $nasScope
+    if ((Get-HeyBoxPrivateInterface) -ne $adapter) { throw '网络状态已变化。' }
     Write-Host "首次登录请在本机核对 ED25519 指纹  SHA256:$fingerprint"
     Remove-NetFirewallRule -Name $guard
     $finished = $true
@@ -225,7 +316,7 @@ try {
                 Stop-Service -Name sshd -ErrorAction Continue
             }
         }
-        Disable-NetFirewallRule -Name $defaultRule -ErrorAction Continue
+        Disable-NetFirewallRule -Name $defaultRule -PolicyStore PersistentStore -ErrorAction SilentlyContinue
         Disable-NetFirewallRule -Name $allow -ErrorAction SilentlyContinue
     }
 }
