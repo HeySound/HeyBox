@@ -7,6 +7,7 @@ $tree = [System.Management.Automation.Language.Parser]::ParseFile(
     (Resolve-Path $source).Path, [ref]$null, [ref]$errors)
 if ($errors) { throw ($errors -join ' ') }
 $needed = 'Get-HeyBoxOtherIPv4','Get-HeyBoxProgram','Assert-HeyBoxPolicy','Assert-HeyBoxRule','Disable-HeyBoxGeneratedRule'
+$needed += 'Assert-HeyBoxGuard','Get-HeyBoxOfflineSource','Assert-HeyBoxCapabilityState'
 foreach ($item in $tree.EndBlock.Statements) {
     if ($item -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -in $needed) {
         . ([scriptblock]::Create($item.Extent.Text))
@@ -200,4 +201,132 @@ Test-Case 'Wrong adapter' $verify '网卡不符'
 $r.InterfaceAlias = $adapter
 $r.AppPath = 'Any'
 Test-Case 'Missing app binding' $verify '应用程序范围'
+
+# Use separate mocks for persistent configuration and effective enforcement.
+& {
+    $ResumeFrom = 'C:\offline\OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab'
+    function New-TestGuard {
+        $item = New-TestRule $guard
+        $item.Action = 'Block'
+        $item.LocalPort = '22'
+        $item | Add-Member -NotePropertyName RemotePort -NotePropertyValue 'Any'
+        return $item
+    }
+    function Get-NetFirewallRule($PolicyStore, $Name) {
+        if (-not $policy.ContainsKey($PolicyStore)) { throw 'Unexpected policy store' }
+        $policy[$PolicyStore] | Where-Object { -not $Name -or $_.Name -eq $Name }
+    }
+    $policy = @{ PersistentStore = @((New-TestGuard)); ActiveStore = @((New-TestGuard)) }
+    $policy.PersistentStore[0].EnforcementStatus = 'NotApplicable'
+    $policy.ActiveStore[0].EnforcementStatus = @('ProfileInactive', 'Enforced')
+    $check = { Assert-HeyBoxGuard }
+    $preflight = { Assert-HeyBoxPolicy -BeforeSetup }
+    Test-Case 'Resume after failed online install' $check
+    Test-Case 'Resume tolerates only the previous guard' $preflight
+    foreach ($store in 'PersistentStore','ActiveStore') {
+        $savedRules = $policy[$store]
+        $policy[$store] = @()
+        Test-Case "Missing guard in $store" $check '未能确认规则生效'
+        $policy[$store] = @((New-TestGuard), (New-TestGuard))
+        Test-Case "Duplicate guard in $store" $check '未能确认规则生效'
+        foreach ($extraName in $defaultRule,$allow,($prefix + 'OtherSources')) {
+            $policy[$store] = $savedRules + @((New-TestRule $extraName))
+            Test-Case "Unexpected $extraName in $store" $preflight '已有 OpenSSH'
+        }
+        foreach ($case in @(
+            @('Direction','Outbound','未能确认规则生效'),
+            @('Enabled','False','未能确认规则生效'),
+            @('Action','Allow','未能确认规则生效'),
+            @('Protocol','UDP','防火墙端口不符'),
+            @('LocalPort','2222','防火墙端口不符'),
+            @('Profile','Private','网络范围不符'),
+            @('Service','sshd','临时阻断的范围'),
+            @('InterfaceAlias',$adapter,'临时阻断的范围'),
+            @('RemotePort','22','临时阻断的范围'),
+            @('AppPath',$sshd,'应用程序范围'),
+            @('LocalAddress',$pc,'地址范围'),
+            @('RemoteAddress',$nas,'地址范围')
+        )) {
+            $changed = New-TestGuard
+            $field = $case[0]
+            $changed.$field = $case[1]
+            $policy[$store] = @($changed)
+            Test-Case "Changed guard $field in $store" $check $case[2]
+        }
+        $policy[$store] = $savedRules
+    }
+    $policy.ActiveStore[0].EnforcementStatus = 'ProfileInactive'
+    Test-Case 'Resume rejects a dormant effective block' $preflight '未能确认规则生效'
+    $policy.ActiveStore[0].EnforcementStatus = 'Enforced'
+    $otherRule = New-TestRule 'other inbound rule'
+    $otherRule.LocalPort = '22'
+    $policy.ActiveStore += $otherRule
+    Test-Case 'The guard never hides another port 22 rule' $preflight '发现 1 条'
+    $ResumeFrom = ''
+    Test-Case 'Normal installation cannot reuse a guard' $preflight '已有 OpenSSH'
+}
+
+# No file system calls. Validate literal paths, source isolation and digest checking.
+& {
+    $directory = 'C:\offline'
+    $filename = 'OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab'
+    $ResumeFrom = "$directory\$filename"
+    $CabHash = 'a' * 64
+    $file = [pscustomobject]@{
+        Name = $filename; FullName = $ResumeFrom; DirectoryName = $directory
+        PSIsContainer = $false; Attributes = [IO.FileAttributes]::Normal
+    }
+    $cabCount = 1
+    function Get-Item($LiteralPath, [switch]$Force) {
+        if ($LiteralPath -ne $file.FullName -or -not $Force) { throw 'Unexpected source path' }
+        $file
+    }
+    function Get-ChildItem($LiteralPath, [switch]$File, $Filter, [switch]$Force) {
+        if ($LiteralPath -ne $directory -or -not $File -or $Filter -ne '*.cab' -or -not $Force) {
+            throw 'Unexpected directory scan'
+        }
+        for ($index = 0; $index -lt $cabCount; $index++) { "mock-$index.cab" }
+    }
+    function Get-FileHash($LiteralPath, $Algorithm) {
+        if ($LiteralPath -ne $file.FullName -or $Algorithm -ne 'SHA256') { throw 'Unexpected digest request' }
+        [pscustomobject]@{ Hash = 'A' * 64 }
+    }
+    $verifySource = {
+        if ((Get-HeyBoxOfflineSource) -ne $directory) { throw 'Expected source directory' }
+    }
+    Test-Case 'One local server CAB with a matching SHA256' $verifySource
+    $badInput = '恢复安装需要'
+    $badCab = '请单独存放'
+    $CabHash = 'b' * 64
+    Test-Case 'Reject digest mismatch' $verifySource $badCab
+    $CabHash = 'a' * 63
+    Test-Case 'Reject truncated digest' $verifySource $badInput
+    $CabHash = 'a' * 64
+    foreach ($ResumeFrom in $filename, "\\server\share\$filename") {
+        Test-Case 'Reject non-local or relative source before lookup' $verifySource $badInput
+    }
+    $ResumeFrom = $file.FullName
+    $file.Name = 'other.cab'
+    Test-Case 'Reject a different package' $verifySource $badCab
+    $file.Name = $filename
+    $file.PSIsContainer = $true
+    Test-Case 'Reject a directory' $verifySource $badCab
+    $file.PSIsContainer = $false
+    $file.Attributes = [IO.FileAttributes]::ReparsePoint
+    Test-Case 'Reject a reparse point' $verifySource $badCab
+    $file.Attributes = [IO.FileAttributes]::Normal
+    $cabCount = 2
+    Test-Case 'Reject an extra CAB' $verifySource $badCab
+}
+
+& {
+    foreach ($ResumeFrom in '', 'C:\offline\package.cab') {
+        foreach ($state in 'NotPresent','Staged','Removed','Installed','InstallPending',
+            'UninstallPending','PartiallyInstalled','Superseded','Unknown','') {
+            $allowed = $state -eq 'NotPresent' -or ($ResumeFrom -and $state -in 'Staged','Removed')
+            $failure = if (-not $allowed) { '服务器组件不满足安装条件。状态' }
+            Test-Case "Capability $state with resume=$([bool]$ResumeFrom)" { Assert-HeyBoxCapabilityState $state } $failure
+        }
+    }
+}
 Write-Host "$passed policy cases and IPv4 range checks passed"

@@ -99,8 +99,23 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ".\HeyBox-Ssh.ps1"
 - 工具先临时阻断所有入站 TCP 22。如果安装生成了 `OpenSSH-Server-In-TCP` 通用放行规则，工具会将它停用并核对生效策略。[显式阻断优先于普通放行](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)。
 - 工具为 `sshd.exe` [创建持久规则](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)，显式阻断 IPv6、非 NAS 来源、其他本机地址以及公用和域网络。仅放行指定网卡的专用网络上，指定 NAS IPv4 到指定 Windows IPv4 的 TCP 22。不会放行模型端口。
 - 工具在启动前和解除临时阻断前分别回读规则的生效状态、程序、端口与地址范围。Windows 的 [EnforcementStatus](https://learn.microsoft.com/windows/win32/fwp/wmi/wfascimprov/msft-netfirewallrule) 可返回多个状态。跨网络的规则可同时显示 `ProfileInactive` 和 `Enforced`。临时阻断、地址限制与 NAS 放行都必须明确生效。只有专门阻断域网络和公用网络的规则允许在这两类网络均未启用时处于休眠状态。
-- 服务保持手动启动。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误并按下文撤销，不要直接重复安装、禁用防火墙或打开默认规则。
+- 服务保持手动启动。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误，再选择离线恢复或按下文撤销。不要直接重复安装、禁用防火墙或打开默认规则。
 - 端口限制约束来源设备，Windows 仍按原有策略验证登录账号。需要进一步限制账号时，单独参考微软的 [AllowUsers 配置](https://learn.microsoft.com/windows-server/administration/openssh/openssh-server-configuration)。Windows 重启后要再次连接，先在本机复核防火墙和设备地址，再由管理员运行 `Start-Service -Name sshd`。
+
+#### 联网安装找不到源文件时
+
+仅当本次安装因缺少源文件而中断，且仍保留本工具创建的 `HeyBox-SSH-Setup` TCP 22 临时阻断时，才用离线恢复。先核对[组件状态](https://learn.microsoft.com/windows-hardware/manufacture/desktop/dism/dismpackagefeaturestate-enumeration)。仅接受未安装、已暂存或仅保留元数据的状态。待安装、待卸载、部分安装、已有服务和存在其他 SSH 规则时，先查明原因。
+
+从对应 Windows 版本和架构的微软 Languages and Optional Features 介质取出 [OpenSSH Server 的 x64 CAB](https://learn.microsoft.com/windows-hardware/manufacture/desktop/features-on-demand-non-language-fod#openssh-server)。放在本地目录，确保目录内没有其他 CAB。传输前从可信原件独立计算 SHA256。下面先运行只读检查，确认无误后在相同命令末尾加 `-Install`。把两个示例地址、路径和摘要替换为实际值。
+
+```powershell
+Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
+$cab = 'C:\HeyBox\OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab'
+$hash = '替换为可信原件的64位十六进制SHA256'
+.\HeyBox-Ssh.ps1 -NasIP '192.168.1.10' -WindowsIP '192.168.1.20' -ResumeFrom $cab -CabHash $hash
+```
+
+恢复会检查持久规则和生效规则中是否各有一条完整的临时阻断。安装前再次核实阻断范围和摘要，再通过 [Add-WindowsCapability 的本地源和 LimitAccess](https://learn.microsoft.com/powershell/module/dism/add-windowscapability) 安装。不会重新访问 Windows Update。安装后按同一套规则限制 SSH，全部通过才解除临时阻断。
 
 #### 核对主机指纹，在 NAS 登录
 

@@ -7,7 +7,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$NasIP,
     [Parameter(Mandatory = $true)][string]$WindowsIP,
-    [switch]$Install
+    [switch]$Install,
+    [string]$ResumeFrom,
+    [string]$CabHash
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,13 +82,18 @@ function Assert-HeyBoxPolicy([switch]$BeforeSetup, [string[]]$InstalledRules = @
     $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore)
     if (-not $rules.Count) { throw '无法读取生效的防火墙策略。' }
     if ($BeforeSetup) {
-        $names = @($rules.Name) + @((Get-NetFirewallRule -PolicyStore PersistentStore).Name)
+        $persistent = @(Get-NetFirewallRule -PolicyStore PersistentStore)
+        $names = @($rules.Name) + @($persistent.Name)
+        if ($ResumeFrom) {
+            Assert-HeyBoxGuard
+            $names = @($names | Where-Object { $_ -ne $guard })
+        }
         if ($defaultRule -in $names -or ($names -like "$prefix*")) { throw '已有 OpenSSH 或 HeyBox 规则，未改动。' }
     }
     $conflicts = @()
     foreach ($rule in $rules) {
         if ([string]$rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound') { continue }
-        if (-not $BeforeSetup -and $rule.Name -eq $guard) { continue }
+        if ((-not $BeforeSetup -or $ResumeFrom) -and $rule.Name -eq $guard) { continue }
         if (-not $BeforeSetup -and $rule.Name -in $InstalledRules) { continue }
         $filters = @($rule | Get-NetFirewallPortFilter)
         if ($filters.Count -ne 1 -or -not $filters[0].Protocol) {
@@ -130,8 +137,14 @@ function Assert-HeyBoxPolicy([switch]$BeforeSetup, [string[]]$InstalledRules = @
     }
 }
 
-function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
-    $rule = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name $Name)
+function Assert-HeyBoxGuard {
+    foreach ($store in 'PersistentStore','ActiveStore') {
+        Assert-HeyBoxRule $guard 'Block' @{ Profile = 'Any' } $store
+    }
+}
+
+function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope, [string]$Store = 'ActiveStore') {
+    $rule = @(Get-NetFirewallRule -PolicyStore $Store -Name $Name)
     if ($rule.Count -ne 1 -or [string]$rule[0].Enabled -ne 'True' -or $rule[0].Direction -ne 'Inbound' -or
         $rule[0].Action -ne $Action) {
         throw "未能确认规则生效 $Name。"
@@ -147,6 +160,8 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     $enforced = $false
     $inactive = $false
     foreach ($status in $statuses) {
+        # PersistentStore describes configuration only. Always verify ActiveStore separately.
+        if ($Store -ne 'ActiveStore') { break }
         if ($status -in 'Enforced','Full','1') { $enforced = $true }
         elseif ($status -in 'ProfileInactive','InactiveProfile','5') { $inactive = $true }
         else { throw "未能确认规则生效 $Name。未知或异常状态 [$($statuses -join ',')]" }
@@ -155,7 +170,7 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
     $dormant = $Name -eq ($prefix + 'OtherNetworks') -and $Action -eq 'Block' -and
         ($profiles -join ',') -eq 'Domain,Public' -and $inactive -and -not $enforced -and
         [string]$rule[0].PrimaryStatus -in 'OK','Inactive'
-    if (-not $dormant -and ($rule[0].PrimaryStatus -ne 'OK' -or -not $enforced)) {
+    if ($Store -eq 'ActiveStore' -and -not $dormant -and ($rule[0].PrimaryStatus -ne 'OK' -or -not $enforced)) {
         throw "未能确认规则生效 $Name。状态 $($rule[0].PrimaryStatus) / $($statuses -join ',')"
     }
     $port = $rule | Get-NetFirewallPortFilter
@@ -163,6 +178,12 @@ function Assert-HeyBoxRule([string]$Name, [string]$Action, [hashtable]$Scope) {
         throw "防火墙端口不符 $Name。"
     }
     $program = Get-HeyBoxProgram $rule[0]
+    if ($Name -eq $guard -and $ResumeFrom) {
+        $serviceFilter = $rule | Get-NetFirewallServiceFilter
+        $interfaceFilter = $rule | Get-NetFirewallInterfaceFilter
+        if ($serviceFilter.Service -ne 'Any' -or ($interfaceFilter.InterfaceAlias -join ',') -ne 'Any' -or
+            ($port.RemotePort -join ',') -ne 'Any') { throw '临时阻断的范围已变化。' }
+    }
     if (($Scope.Program -and $program -ne $Scope.Program) -or
         (-not $Scope.Program -and $program -and $program -ne 'Any')) {
         throw "规则的应用程序范围不符 $Name。"
@@ -231,11 +252,33 @@ function Disable-HeyBoxGeneratedRule {
     }
 }
 
+function Assert-HeyBoxCapabilityState([string]$State) {
+    if ($State -eq 'NotPresent') { return }
+    # A failed online download can stage manifests without installing sshd.
+    if ($ResumeFrom -and $State -in 'Staged','Removed') { return }
+    throw "服务器组件不满足安装条件。状态 [$State]"
+}
+
+function Get-HeyBoxOfflineSource {
+    if ($ResumeFrom -notmatch '^[a-z]:\\' -or $CabHash -notmatch '^[0-9a-f]{64}\z') {
+        throw '恢复安装需要本地安装包的完整路径和独立核对过的 SHA256。'
+    }
+    $cab = Get-Item -LiteralPath $ResumeFrom -Force
+    if ($cab.PSIsContainer -or $cab.Name -ne 'OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab' -or
+        ($cab.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        @(Get-ChildItem -LiteralPath $cab.DirectoryName -File -Filter '*.cab' -Force).Count -ne 1 -or
+        (Get-FileHash -LiteralPath $cab.FullName -Algorithm SHA256).Hash -ne $CabHash) {
+        throw '请单独存放匹配当前系统版本的微软 OpenSSH Server x64 安装包并核对文件摘要。'
+    }
+    return $cab.DirectoryName
+}
+
 Assert-HeyBoxPrivateIP $WindowsIP
 Assert-HeyBoxPrivateIP $NasIP
 if ($NasIP -eq $WindowsIP) { throw '两端地址不能相同。' }
 if ($Install -and -not $admin) { throw '安装需要在 Windows 本机以管理员身份运行。' }
 if (-not [Environment]::Is64BitProcess) { throw '请使用 64 位 Windows PowerShell。' }
+if ($ResumeFrom -or $CabHash) { $null = Get-HeyBoxOfflineSource }
 Write-Host "当前 Windows 终端身份  $($identity.Name)"
 $adapter = Get-HeyBoxPrivateInterface
 Write-Host "专用网卡  $adapter    NAS $NasIP -> Windows $WindowsIP TCP 22"
@@ -250,8 +293,16 @@ if (Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -eq 22 }) {
 Write-Host '正在核对现有的防火墙规则，请稍候。'
 Assert-HeyBoxPolicy -BeforeSetup
 if ($admin) {
-    if ((Get-WindowsCapability -Online -Name $capability).State -ne 'NotPresent') {
-        throw '服务器组件不是首次安装状态。'
+    $feature = @(Get-WindowsCapability -Online -Name $capability)
+    if ($feature.Count -ne 1 -or $feature[0].Name -ne $capability) { throw '无法识别 OpenSSH Server 组件。' }
+    Write-Host "OpenSSH Server 组件状态  $($feature[0].State)"
+    Assert-HeyBoxCapabilityState $feature[0].State
+    if ($ResumeFrom) {
+        $packages = @(Get-WindowsPackage -Online | Where-Object { $_.PackageName -match '^(OpenSSH-Server|Microsoft-OneCore-OpenSSH-ServerOnly)-Package~' })
+        foreach ($package in $packages) {
+            Write-Host "$($package.PackageName)  $($package.PackageState)"
+            Assert-HeyBoxCapabilityState $package.PackageState
+        }
     }
 } else { Write-Warning '当前未提升权限，组件状态将在管理员运行时复核。' }
 if (-not $Install) {
@@ -264,10 +315,20 @@ $attempted = $false
 $starting = $false
 $finished = $false
 try {
-    Add-HeyBoxRule $guard 'Block' @{ Profile = 'Any' }
+    if ($ResumeFrom) {
+        $sourceDir = Get-HeyBoxOfflineSource
+        Assert-HeyBoxGuard
+    } else {
+        Add-HeyBoxRule $guard 'Block' @{ Profile = 'Any' }
+    }
     $attempted = $true
     Write-Host '正在通过 Windows 可选功能安装 OpenSSH Server。'
-    $result = Add-WindowsCapability -Online -Name $capability
+    if ($ResumeFrom) {
+        Write-Host '已核对临时阻断和本地安装包，使用离线源。'
+        $result = Add-WindowsCapability -Online -Name $capability -Source $sourceDir -LimitAccess
+    } else {
+        $result = Add-WindowsCapability -Online -Name $capability
+    }
     Disable-HeyBoxGeneratedRule
     if ($result.RestartNeeded) { throw 'Windows 要求重启。先保留临时阻断，复核安装状态。' }
     $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='sshd'"
