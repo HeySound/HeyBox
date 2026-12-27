@@ -150,6 +150,30 @@ class MusicTests(unittest.TestCase):
         self.assertEqual(self.music.search("测试的歌"), [literal])
         self.assertEqual(len(self.server.calls), 1)
 
+    def test_refused_bridge_distinguishes_nas_from_remote_service(self):
+        for host in ("127.0.0.1", "localhost", "[::1]", "192.168.1.20"):
+            with self.subTest(host=host), patch.object(
+                    http.client.HTTPConnection, "request", side_effect=ConnectionRefusedError("test-only")):
+                client = Music(f"http://{host}:14040", "测试", "test-only")
+                with self.assertRaisesRegex(MusicError, "端口拒绝连接") as error:
+                    client.ping()
+                message = str(error.exception)
+                self.assertEqual("单独安装" in message, host != "192.168.1.20")
+                self.assertNotIn(host, message)
+                self.assertNotIn("test-only", message)
+
+    def test_ping_protocol_error_is_distinct_from_account_and_track_errors(self):
+        missing = (404, "text/plain", b"test-only")
+        self.server.replies.extend([missing, reply("failed", error={"code": 41}),
+                                    reply("failed", error={"code": 40}), missing])
+        for hint in ("OpenSubsonic", "绑定", "密码"):
+            with self.assertRaisesRegex(MusicError, hint) as error:
+                self.music.ping()
+            self.assertNotIn("test-only", str(error.exception))
+        with self.assertRaises(MusicError) as error:
+            self.music.download(self.track)
+        self.assertNotIn("OpenSubsonic", str(error.exception))
+
     def test_protocol_errors_never_expose_remote_text(self):
         self.server.replies.extend([
             reply("failed", error={"code": 41, "message": "test-only"}),

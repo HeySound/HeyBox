@@ -302,7 +302,7 @@
   <dialog id="musicSheet" aria-labelledby="musicSheetTitle">
     <div class="dialog-top"><h2 id="musicSheetTitle">飞牛音乐</h2><button class="round dismiss" type="button" aria-label="关闭飞牛音乐"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
     <div class="editor">
-      <p>先在 NAS 上安装飞牛音乐和第三方应用「音桥」，绑定有曲库权限的账号并开启 OpenSubsonic。音乐在 HeyBox 的音箱上播放，不会控制手机上的播放器。</p>
+      <p>请单独安装并启动「音桥」。fnMusic 音源扩展不提供此接口。在音桥内绑定飞牛音乐账号并开启 OpenSubsonic，再填入播放器地址和同一账号。地址末尾不要加 /rest。</p>
         <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
         <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
         <div id="musicSecret"></div>

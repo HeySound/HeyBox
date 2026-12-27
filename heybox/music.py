@@ -153,6 +153,8 @@ class Music:
             headers = {**target.headers, "Content-Type": "application/x-www-form-urlencoded"}
             conn.request("POST", f"{self._prefix}/rest/{method}.view", data, headers)
             with conn.getresponse() as response:
+                if method == "ping" and response.status == 404:
+                    raise MusicError("未找到音桥接口。请检查 OpenSubsonic 是否开启，地址末尾不要加 /rest")
                 if response.status != 200:
                     raise MusicError("音桥请求失败，请检查服务地址或协议设置")
                 mime = response.headers.get_content_type()
@@ -175,6 +177,12 @@ class Music:
                         _response(body)  # Protocol errors can have HTTP status 200.
                     raise MusicError("音桥没有返回可播放的音频")
                 return body
+        except ConnectionRefusedError:
+            if cancel is not None:
+                cancel.check()
+            if self._url.hostname in ("localhost", "localhost.", "127.0.0.1", "::1"):
+                raise MusicError("NAS 本机端口拒绝连接。请确认已单独安装并启动「音桥」，再核对播放器端口") from None
+            raise MusicError("音桥端口拒绝连接。请检查服务是否启动、地址和播放器端口是否正确") from None
         except TimeoutError:
             raise MusicError("音桥服务超时") from None
         except (OSError, ValueError, http.client.HTTPException):
