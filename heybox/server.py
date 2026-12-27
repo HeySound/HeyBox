@@ -1,6 +1,6 @@
 """fnOS administrator panel. Bind only the private Unix socket."""
 import http.server
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ import sys
 import threading
 from time import monotonic
 
-from . import builtin_music, network, settings, weather
+from . import builtin_music, mixer, network, settings, weather
 from .models import ModelError
 from .music import MusicError
 from .wakewords import WakeWordError
@@ -32,15 +32,26 @@ class PanelError(Exception):
     pass
 
 
-def valid_tone_report(data):
+def valid_mic_reading(data, words):
+    if not isinstance(data, dict) or data.keys() != {
+            "ms", "peak", "level", "rms", "speech_ms", "clipped_ms", "hits", "boosted_hits"}:
+        return False
+    return (all(type(v) is int and v >= 0 for v in data.values())
+            and data["ms"] <= 8000 and max(data["hits"], data["boosted_hits"]) < 1 << words
+            and all(data[k] % 20 == 0 and data[k] <= data["ms"]
+                    for k in ("ms", "speech_ms", "clipped_ms"))
+            and max(data["level"], data["rms"]) <= data["peak"] <= 32768)
+
+
+def valid_tone_report(data, *, limit=15, frames=76800):
     if not isinstance(data, dict):
         return False
     flags = {"played", "pcm_active", "hw_moved"}
     if data.keys() != flags | {"peak", "frames", "mixer_mute", "mixer_percent"}:
         return False
     return (all(type(data[key]) is bool for key in flags)
-            and type(data["peak"]) is int and 0 <= data["peak"] <= 4915
-            and type(data["frames"]) is int and 0 <= data["frames"] <= 76800
+            and type(data["peak"]) is int and 0 <= data["peak"] <= 32768 * limit // 100
+            and type(data["frames"]) is int and 0 <= data["frames"] <= frames
             and (not data["played"] or data["peak"] > 0 and data["frames"] > 0)
             and (data["mixer_mute"] is None or type(data["mixer_mute"]) is bool)
             and (data["mixer_percent"] is None
@@ -52,6 +63,9 @@ class Worker:
         self.process = None
         self.start_timer = None
         self.probe = None
+        self.mic_reading = None
+        self.mic_id = None
+        self.wake_count = 0
         self.message = {"state": "麦克风已关闭", "detail": ""}
         self.lock = threading.RLock()
         # Serialize editors without holding the stdout reader's lock during an audio change.
@@ -65,10 +79,14 @@ class Worker:
     def status(self):
         with self.lock:
             if self.probe is not None:
+                if self.mic_reading is not None:
+                    return {"running": True, "revision": self.revision, "state": "麦克风自检",
+                            "detail": "", "testing": True, "mic_check": self.mic_reading, "mic_id": self.mic_id}
                 return {"running": True, "revision": self.revision, "state": "正在自检",
                         "detail": "", "testing": True}
             running = self.process is not None and self.process.poll() is None
-            return {**self.message, "running": running, "revision": self.revision}
+            return {**self.message, "running": running, "revision": self.revision,
+                    "wake_count": self.wake_count if running else 0}
 
     def public(self):
         with self.lock:
@@ -85,26 +103,42 @@ class Worker:
                 if self.status()["running"]:
                     raise PanelError("请先关闭麦克风并结束自检，再更改音乐绑定")
                 return builtin_music.manage(operation, payload)
-            tone = operation == "tone"
-            if (not isinstance(payload, dict) or operation not in ("tone", "check")
-                    or (payload.keys() != {"speaker"} if tone else bool(payload.keys() - {"play", "speaker"}))):
+            voice = operation == "voice"
+            tone = voice or operation == "tone"
+            if not isinstance(payload, dict):
+                raise PanelError("音乐请求参数无效")
+            if voice:
+                if (payload.keys() != {"revision", "volume"} or payload["revision"] != self.revision
+                        or type(payload["volume"]) is not int or payload["volume"] not in (15, 30, 50)):
+                    raise PanelError("请刷新并检查已保存的音箱和试听音量")
+            elif (operation not in ("tone", "check")
+                  or (payload.keys() != {"speaker"} if tone else bool(payload.keys() - {"play", "speaker"}))):
                 raise PanelError("音乐请求参数无效")
             play = tone or payload.get("play", False)
             if type(play) is not bool or ("speaker" in payload and not play):
                 raise PanelError("试听参数无效")
             cmd = [sys.executable, "-m", "heybox.music_check"]
-            speaker = ""
+            data = b""
             if play:
                 if self.status()["running"]:
                     raise PanelError("请先关闭麦克风并结束自检，再试听")
-                speaker = payload.get("speaker", settings.load()["speaker"])
+                cfg = settings.load()
+                speaker = payload.get("speaker", cfg["speaker"])
                 if not isinstance(speaker, str) or not speaker or len(speaker) > 512 or not speaker.isprintable():
                     raise PanelError("请先选择试听音箱")
-                cmd.append("--tone" if tone else "--preview")
+                if voice:
+                    cmd.append("--voice")
+                    data = json.dumps({"speaker": speaker, "volume": cfg["volume"],
+                                       "limit": payload["volume"]}).encode()
+                else:
+                    cmd.append("--tone" if tone else "--preview")
+                    data = speaker.encode()
             try:
-                child = subprocess.run(cmd, input=speaker.encode(), stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, timeout=12 if tone else 65)
+                child = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       timeout=20 if voice else 12 if tone else 65)
             except subprocess.TimeoutExpired:
+                if voice:
+                    raise PanelError("人声试听超时，已停止输出") from None
                 if tone:
                     raise PanelError("提示音测试超时，已停止输出") from None
                 raise PanelError("曲库检查超时，请稍后再试") from None
@@ -114,6 +148,10 @@ class Worker:
                     flags = {"found", "searched", "decoded", "played"}
                     if isinstance(result, dict) and result.keys() == {"error"} and isinstance(result["error"], str):
                         raise PanelError(result["error"])
+                    if voice:
+                        if valid_tone_report(result, limit=min(cfg["volume"], payload["volume"]), frames=216000):
+                            return result
+                        raise PanelError("人声试听未返回有效的输出状态")
                     if tone:
                         if valid_tone_report(result):
                             return result
@@ -126,6 +164,8 @@ class Worker:
                         return result
                 except (ValueError, TypeError, RecursionError):
                     pass
+            if voice:
+                raise PanelError("人声试听未完成，请检查音箱连接、占用和播放权限")
             if tone:
                 raise PanelError("提示音测试未完成，请检查音箱连接、占用和播放权限")
             raise PanelError("曲库检查未完成，请检查音乐服务和解码环境")
@@ -172,13 +212,104 @@ class Worker:
                 self.accepted = accepted
                 self.applied.set()
 
+    def sound_info(self, payload):
+        with self.lock:
+            if payload != {"revision": self.revision}:
+                raise PanelError("请刷新并核对已保存的设备")
+            cfg = settings.load()
+        return mixer.inspect(cfg)
+
+    @contextmanager
+    def _start_check(self):
+        # Do not start recording later, after a different long operation finishes.
+        if not self.edit.acquire(blocking=False):
+            raise PanelError("正在应用设置或检查音乐，请稍后再试")
+        try:
+            with self.lock:
+                yield
+        finally:
+            self.edit.release()
+
+    def test_microphone(self, payload):
+        """Publish numeric progress only while this one capture helper owns the mic."""
+        if not self.testing_chat.acquire(blocking=False):
+            raise PanelError("已有测试正在进行")
+        child = watchdog = None
+        expired = threading.Event()
+
+        def expire():
+            with self.lock:
+                if child is self.probe and child.poll() is None:
+                    expired.set()
+                    child.kill()
+
+        try:
+            with self._start_check():
+                if payload != {"revision": self.revision} or self.status()["running"]:
+                    raise PanelError("请先关麦，刷新并核对已保存的麦克风")
+                cfg = settings.load()
+                if not cfg["mic"]:
+                    raise PanelError("请先选择具体的麦克风并应用更改")
+                args = {k: cfg[k] for k in ("mic", "wake")}
+                child = subprocess.Popen([sys.executable, "-m", "heybox.mic_check"],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL)
+                self.probe, self.mic_reading, self.mic_id = child, {}, token_hex(8)
+                watchdog = threading.Timer(19, expire)
+                watchdog.daemon = True
+                watchdog.start()
+                with child.stdin:
+                    child.stdin.write(json.dumps(args).encode())
+            result = None
+            with child.stdout:
+                for line in child.stdout:
+                    with self.lock:
+                        if self.probe is not child:
+                            break
+                        event = json.loads(line)
+                        if isinstance(event, dict) and event.keys() == {"finished"}:
+                            result = event["finished"]
+                            break
+                        if not valid_mic_reading(event, len(cfg["wake"])):
+                            raise PanelError("麦克风自检数据无效")
+                        self.mic_reading = event
+            child.wait()
+            with self.lock:
+                if self.probe is not child:
+                    raise PanelError("麦克风自检已停止")
+                if expired.is_set():
+                    raise PanelError("麦克风自检超时，已停止")
+                if child.returncode == 3:
+                    raise PanelError("找不到已保存的麦克风，请刷新设备并重新选择")
+                if child.returncode == -signal.SIGALRM:
+                    raise PanelError("打开或读取设备超时，请检查连接和设备占用")
+                if (child.returncode or not valid_mic_reading(result, len(cfg["wake"]))
+                        or not result["ms"]):
+                    raise PanelError("未完成收音，请检查麦克风连接、权限和设备占用")
+                return result
+        except (OSError, ValueError, RecursionError):
+            raise PanelError("麦克风自检未完成，请检查音频设备和唤醒模型") from None
+        finally:
+            if watchdog:
+                watchdog.cancel()
+            with self.lock:
+                if child is not None and self.probe is child:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                    self.probe = self.mic_reading = self.mic_id = None
+            if child is not None:
+                with suppress(OSError):
+                    child.stdout.close()
+            self.testing_chat.release()
+
     def test_audio(self, payload):
         """Keep the probe isolated from the live worker and all user conversations."""
         if not self.testing_chat.acquire(blocking=False):
             raise PanelError("已有测试正在进行")
         child = None
         try:
-            with self.edit, self.lock:
+            with self._start_check():
                 if payload != {"revision": self.revision} or self.status()["running"]:
                     raise PanelError("请先关麦，刷新并核对已保存的设备设置")
                 cfg = settings.load()
@@ -293,6 +424,10 @@ class Worker:
                 with self.lock:
                     if child is self.process:
                         self._clear_start_timer()
+                        # Both live turn implementations emit this once per
+                        # accepted wake. Timers and diagnostics use other states.
+                        if data["state"] == "请在提示音后说话":
+                            self.wake_count += 1
                         self.message = data
         child.wait()
         with self.lock:
@@ -304,6 +439,7 @@ class Worker:
                 with suppress(OSError, ValueError):
                     child.stdin.close()
                 self.process = None
+                self.wake_count = 0
 
     def _clear_start_timer(self):
         if self.start_timer is not None:
@@ -325,6 +461,7 @@ class Worker:
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL)
             self.process = child
+            self.wake_count = 0
             self.message = {"state": "正在打开设备", "detail": ""}
             self._clear_start_timer()
             self.start_timer = threading.Timer(20, self._start_expired, args=(child,))
@@ -338,8 +475,10 @@ class Worker:
                 self.probe.kill()
                 self.probe.wait()
                 self.probe = None
+                self.mic_reading = self.mic_id = None
             self._clear_start_timer()
             child, self.process = self.process, None
+            self.wake_count = 0
             self.message = {"state": "麦克风已关闭", "detail": ""}
             if child is not None:
                 self._ack(child, False)
@@ -452,6 +591,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return worker.test_chat(payload)
         if route == "/audio-check":
             return worker.test_audio(payload)
+        if route == "/sound-info":
+            return worker.sound_info(payload)
+        if route == "/speaker-check":
+            return worker.music_action("voice", payload)
+        if route == "/mic-check":
+            return worker.test_microphone(payload)
+        if route == "/mic-cancel":
+            with worker.lock:
+                if (worker.mic_id is None or
+                        payload != {"revision": worker.revision, "mic_id": worker.mic_id}):
+                    raise PanelError("请刷新检查当前麦克风状态")
+                if worker.mic_reading is not None:
+                    worker.stop()
+            return worker.status()
         if route == "/audio-cancel":
             with worker.lock:
                 if worker.probe is not None:

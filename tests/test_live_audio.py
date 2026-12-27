@@ -90,7 +90,7 @@ class LiveAudioTest(unittest.TestCase):
         self.status = Mock()
         self.events = []
         self.load = self.enterContext(patch.object(settings, "load"))
-        self.wake = self.enterContext(patch.object(assistant, "Wake", side_effect=lambda _: Mock()))
+        self.wake = self.enterContext(patch.object(assistant, "Wake", side_effect=lambda _, **kw: Mock()))
         self.record = self.enterContext(patch.object(assistant, "Recorder", side_effect=Mock))
         for name in ("agent", "models", "music"):
             self.enterContext(patch.object(settings, name, side_effect=lambda _: Mock()))
@@ -123,7 +123,7 @@ class LiveAudioTest(unittest.TestCase):
     def test_first_input_frame_precedes_ready_and_reaches_wake(self):
         recorder, wake = Mock(), Mock()
         self.record.side_effect = lambda: recorder
-        self.wake.side_effect = lambda _: wake
+        self.wake.side_effect = lambda _, **kw: wake
         frame = bytes([1]) * 640
         recorder.frame.side_effect = [frame, StopIteration]
         wake.feed.return_value = False
@@ -150,6 +150,19 @@ class LiveAudioTest(unittest.TestCase):
         self.assertTrue(session.player.paused)
         self.assertFalse(session.player.duck)
         self.assertIs(session.player.song, song)
+
+    def test_wake_sensitivity_reload_keeps_the_session_and_streams(self):
+        session = self.session()
+        old = session.assistant, session.player.song, session.recorder
+        self.wake.assert_called_once_with(settings.WORDS, boost=False)
+        for flag in (True, False):
+            wake = session.wake
+            self.load.return_value = dict(session.config, wake_boost=flag)
+            self.assertTrue(session.reload())
+            self.wake.assert_called_with(settings.WORDS, boost=flag)
+            self.assertIsNot(wake, session.wake)
+            self.assertEqual((session.assistant, session.player.song, session.recorder), old)
+            self.open.assert_called_once()
 
     def test_staged_settings_preserve_playback_and_reset_changed_services(self):
         session = self.session()
@@ -320,7 +333,7 @@ class LiveAudioTest(unittest.TestCase):
         recorder, wake = Mock(), Mock()
         recorder.frame.side_effect = [bytes(640), bytes(640), StopIteration]
         self.record.side_effect = lambda: recorder
-        self.wake.side_effect = lambda _: wake
+        self.wake.side_effect = lambda _, **kw: wake
         wake.feed.side_effect = [True, False]
         self.load.return_value = dict(self.config, volume=65)
 

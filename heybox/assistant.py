@@ -69,7 +69,7 @@ class LiveAudio:
         self.devices = devices
         self.player = Player(config["volume"])
         self.assistant = Assistant(config, self.player, status)
-        self.wake = Wake(config["wake"])
+        self.wake = Wake(config["wake"], boost=config["wake_boost"])
         self.recorder = Recorder()
         self.echo = None
         self._open(config, self.recorder)
@@ -114,12 +114,12 @@ class LiveAudio:
                 self.config = config
                 return True
             wake = self.wake
-            if "wake" in changed:
-                wake = Wake(config["wake"])
+            if changed.intersection({"wake", "wake_boost"}):
+                wake = Wake(config["wake"], boost=config["wake_boost"])
             elif changed - {"autorun", "volume"}:
                 wake.reset()
             assistant = self.assistant
-            if changed - {"autorun", "volume", "wake", "mic", "speaker", "duplex", "aec"}:
+            if changed - {"autorun", "volume", "wake", "wake_boost", "mic", "speaker", "duplex", "aec"}:
                 assistant = Assistant(config, self.player, self.status)
         except Exception:
             return False  # Driver and provider exceptions may contain private configuration.

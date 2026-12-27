@@ -39,6 +39,10 @@ grep -q '基础模式' "$work/page"
 grep -q 'AI 模式' "$work/page"
 grep -q '天气预报' "$work/page"
 grep -q '全双工语音对话' "$work/page"
+grep -q '麦克风自检' "$work/page"
+test -s "$TRIM_APPDEST/heybox/mic_check.py"
+test -s "$TRIM_APPDEST/heybox/mixer.py"
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake_boost"] is False'
 request "$url/settings" | python3 -c 'import json,sys; c=json.load(sys.stdin)["settings"]; assert c["duplex"] and c["aec"] and not any(c["stream_"+k] for k in ("asr","chat","tts"))'
 request "$url/settings" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["settings"]["weather_city"] and "广州" in d["cities"]'
 request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["dialog"] == "off" and cfg["local_asr"] and cfg["local_tts"]'

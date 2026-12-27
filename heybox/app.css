@@ -317,3 +317,39 @@ form .dialog-top,#musicBinding .dialog-top{margin:0;position:static;flex:none}
  #musicFingerprint{max-width:16ch}
  .music-tests .music-buttons button,.music-tests>button{width:100%}
 }
+
+/* The input meter and speaker check share a sheet, never a running audio stream. */
+.device-heading{position:relative}
+#openSound{position:absolute;top:-14px;right:0;min-height:44px;padding:0 7px;gap:5px;color:var(--accent);font-size:13px}
+#openSound:before{content:"";position:absolute;inset:8px 0;border-radius:100px;background:currentColor;opacity:.07}
+#openSound:hover:before{opacity:.13}
+#soundSheet .editor{min-width:0;overflow-wrap:anywhere}
+#soundSheet .feedback{max-height:21dvh;overflow:auto}
+.sound-source,.voice-preview,.signal-title,.signal-stats{display:flex;align-items:center;gap:12px}
+.sound-source>div{min-width:0}
+.sound-source b{font-size:14px;line-height:1.45;font-weight:600}
+.sound-source p{margin-top:2px}
+#soundSheet .editor p{font-size:13px;line-height:1.5}
+#soundSheet .sound-source p.caution{color:var(--alert)}
+.signal-card{background:linear-gradient(110deg,var(--hero),var(--paper));border:1px solid var(--edge);padding:15px 16px;border-radius:18px;font-variant-numeric:tabular-nums}
+.signal-title,.signal-stats{justify-content:space-between;gap:6px;flex-wrap:wrap}
+.signal-title{color:var(--hero-ink);font-size:15px}
+.signal-title span{font-size:13px;color:var(--accent);font-weight:600}
+.signal-stats{font-size:12px;color:var(--hero-sub)}
+#micMeter{height:12px;border-radius:6px;background:var(--edge);overflow:hidden;margin:12px 0 7px}
+#micMeter>div{width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#0373ef,#18b396)}
+#micMeter.hot>div{background:#e37c1c}
+@media(prefers-reduced-motion:no-preference){#micMeter>div{transition:width .16s linear}}
+#soundSheet #micWords{margin-top:12px;color:var(--hero-ink)}
+#soundSheet #micCompare{margin-top:6px;white-space:pre-line;color:var(--hero-sub)}
+#usePair{width:100%;white-space:normal;padding-block:9px;overflow-wrap:anywhere}
+#soundSheet .voice-preview{margin-top:10px}
+#soundSheet .voice-preview select{flex:1;min-width:0;margin:0;font-size:14px}
+#soundSheet #voiceHint{margin-top:7px}
+#micStop{color:#fff;background:#bc302a}
+@media(max-width:375px){
+ #soundSheet .editor{padding-inline:16px}
+ .signal-card{padding:12px}
+ #speakerCheck{padding-inline:13px}
+}
+@media(forced-colors:active){#micMeter{border:1px solid}#micMeter>div{background:Highlight;forced-color-adjust:none}}

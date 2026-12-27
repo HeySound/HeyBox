@@ -16,7 +16,7 @@ DEFAULTS = {
     "weather_city": "",
     "mic": "", "speaker": "", "network": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
     "local_asr": True, "local_tts": True,
-    "duplex": True, "aec": True,
+    "duplex": True, "aec": True, "wake_boost": False,
     "stream_asr": False, "stream_chat": False, "stream_tts": False,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
@@ -144,7 +144,7 @@ def save(config, *, candidate=False):
             if stored.get("music_mode") == ("external" if stored.get("music_username") else "builtin"):
                 stored.pop("music_mode", None)
             # Default v1 choices need no new keys in 0.6 settings.
-            for key in ("duplex", "aec", "stream_asr", "stream_chat", "stream_tts"):
+            for key in ("duplex", "aec", "stream_asr", "stream_chat", "stream_tts", "wake_boost"):
                 if stored.get(key) == DEFAULTS[key]:
                     stored.pop(key, None)
             if not stored.get("weather_city"):

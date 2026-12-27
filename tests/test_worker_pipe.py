@@ -151,3 +151,19 @@ class WorkerPipeTest(unittest.TestCase):
             with self.assertRaises(PanelError):
                 self.worker.reload()
             wait.assert_not_called()
+
+    def test_wake_count_survives_short_turns_but_not_stop_or_stale_child(self):
+        child = self.child()
+        event = '{"state":"请在提示音后说话","detail":""}\n'.encode()
+        change = self.begin_reload(child)
+        child.reports.write(event + '{"state":"正在提醒","detail":""}\n'.encode() + event +
+                            '{"state":"等待唤醒","detail":""}\n{"applied":true}\n'.encode())
+        change.result(timeout=2)
+        self.assertEqual(self.worker.status()["wake_count"], 2)
+        self.worker.stop()
+        self.assertEqual(self.worker.status()["wake_count"], 0)
+        self.child()
+        child.reports.write(event)
+        child.reports.close()
+        child.reader.result(timeout=2)
+        self.assertEqual(self.worker.status()["wake_count"], 0)

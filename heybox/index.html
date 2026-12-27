@@ -163,7 +163,12 @@
       </div>
     </section>
     <section>
-      <h2>设备与连接</h2>
+      <div class="device-heading">
+        <h2>设备与连接</h2>
+        <button type="button" id="openSound" data-sheet="soundSheet" aria-haspopup="dialog" aria-controls="soundSheet">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m5-8v12m5-16v20m5-15v10m5-7v4" stroke-width="2.6"/></svg>麦克风自检
+        </button>
+      </div>
       <div class="group">
         <label class="row picker">
           <span class="tile mic-color"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.3" y="2" width="7.4" height="13" rx="3.7"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3.5 0h7"/></svg></span>
@@ -202,13 +207,51 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.2</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.3</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
     <button type="submit" class="primary" id="save" hidden>应用更改</button>
     <button type="button" class="power primary" id="mobileToggle" disabled><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.3 5.8a9 9 0 1 0 11.4 0"/></svg><span>开启麦克风</span></button>
   </div>
+  <dialog id="soundSheet" aria-labelledby="soundTitle">
+    <div class="dialog-top">
+      <h2 id="soundTitle">麦克风自检</h2>
+      <button class="round dismiss" type="button" aria-label="关闭麦克风自检"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button>
+    </div>
+    <div class="editor">
+      <div class="sound-source">
+        <span class="tile mic-color"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></svg></span>
+        <div><b id="soundMic"></b><p id="inputMixer"></p></div>
+      </div>
+      <div class="signal-card">
+        <div class="signal-title"><b id="micStage">准备收音</b><span id="micTime">8 秒</span></div>
+        <div id="micMeter" role="meter" aria-label="麦克风输入电平" aria-valuemin="-66" aria-valuemax="0" aria-valuenow="-66"><div></div></div>
+        <div class="signal-stats"><span id="micPeak">峰值 —</span><span id="micVoice">疑似人声 —</span></div>
+        <p id="micWords"></p>
+        <p id="micCompare" hidden></p>
+      </div>
+      <p id="micPrivacy">点开始后临时收音 8 秒，比较两档唤醒效果。只在 NAS 内存处理，不保存录音，不发给 AI，不会播音。</p>
+      <button type="button" id="usePair" class="secondary" hidden></button>
+      <div class="sound-source">
+        <span class="tile sound"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="14.3" r="3.6"/><path d="M11.9 6.5h.2" stroke-width="2.8"/></svg></span>
+        <div><b id="soundSpeaker"></b><p id="outputMixer"></p></div>
+      </div>
+      <div class="voice-preview">
+        <select id="voiceLimit" aria-label="人声试听音量上限">
+          <option value="15">最高 15%</option><option value="30">最高 30%</option><option value="50">最高 50%</option>
+        </select>
+        <button type="button" id="speakerCheck" class="secondary" aria-describedby="voiceHint">试听人声</button>
+      </div>
+      <p id="voiceHint"></p>
+    </div>
+    <div class="dialog-actions">
+      <p class="feedback" role="status"></p>
+      <button type="button" class="discard dismiss">关闭</button>
+      <button type="button" class="primary" id="micTest" aria-describedby="micPrivacy micWords">开始 8 秒自检</button>
+      <button type="button" id="micStop" hidden>停止自检</button>
+    </div>
+  </dialog>
   <dialog id="weatherSheet" aria-labelledby="weatherSheetTitle">
     <div class="dialog-top"><h2 id="weatherSheetTitle">天气预报</h2><button class="round dismiss" type="button" aria-label="关闭天气预报"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
     <div class="editor">
@@ -230,7 +273,10 @@
     <div class="editor"><p>可同时使用多个唤醒词。建议选 4～6 个字，避开读音相近的词。</p>
       <div id="wake"></div>
       <label>自定义唤醒词<input id="customWake" placeholder="例如，你好小星" spellcheck="false" aria-describedby="wakeHint"></label>
-      <p id="wakeHint">限 2～8 个汉字。清空可移除，也可以关闭两个预设，只用自定义词。</p></div>
+      <p id="wakeHint">限 2～8 个汉字。清空可移除，也可以关闭两个预设，只用自定义词。</p>
+      <label class="check">提高唤醒灵敏度<input type="checkbox" role="switch" name="wake_boost" aria-describedby="boostHint"></label>
+      <p id="boostHint">容易漏听时可试用增强档。相近读音也更容易误唤醒，建议先用「麦克风自检」比较两档。</p>
+    </div>
     <div class="dialog-actions">
       <p class="feedback" role="status"></p>
       <button type="button" class="discard dismiss">取消</button>

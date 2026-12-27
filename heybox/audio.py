@@ -9,6 +9,7 @@ import queue
 import sys
 from tempfile import NamedTemporaryFile
 import threading
+from time import monotonic
 import wave
 
 import miniaudio as ma
@@ -46,7 +47,9 @@ def cue(freq=860):
 
 
 class Wake:
-    def __init__(self, words, root=Path("models/kws")):
+    boost = False  # The fixed-preset acoustic probe always uses the baseline.
+
+    def __init__(self, words, root=Path("models/kws"), *, boost=False):
         paths = {name: str(root / (name + ".onnx")) for name in ("encoder", "decoder", "joiner")}
         paths["tokens"] = str(root / "tokens.txt")
         if not all(Path(p).is_file() for p in paths.values()):
@@ -61,22 +64,32 @@ class Wake:
                                     prefix="heybox-kws-") as tmp:
                 tmp.write(keywords)
                 tmp.flush()
+                # A wider search can recover weak phrases but also accepts
+                # more near-homophones. Keep the bundled default unless opted in.
                 self.engine = sherpa_onnx.KeywordSpotter(
-                    **paths, keywords_file=tmp.name, num_threads=1)
+                    **paths, keywords_file=tmp.name, num_threads=1, max_active_paths=8 if boost else 4)
         except WakeWordError as error:
             raise AudioError(str(error)) from None
         except OSError:
             raise AudioError("无法创建唤醒词表，请检查应用临时目录权限") from None
+        self.boost = boost
         self.words = frozenset(words)
         self.matched = None
         self.reset()
 
     def reset(self):
         self.stream = self.engine.create_stream()
+        self._peak = 0.0
 
     def feed(self, frame):
-        samples = np.frombuffer(frame, dtype="<i2").astype(np.float32) / 32768
-        self.stream.accept_waveform(RATE, samples)
+        samples = np.frombuffer(frame, dtype="<i2").astype(np.float32)
+        if self.boost and samples.size:
+            # Only the keyword detector sees this gain. A 20 ms attack and
+            # slow release keep peaks below 13500 or leave louder input intact.
+            self._peak = max(0.97 * self._peak, float(np.max(np.abs(samples))))
+            gain = min(16.0, max(1.0, 13500 / max(1.0, self._peak)))
+            np.rint(samples * gain, out=samples)
+        self.stream.accept_waveform(RATE, samples / 32768)
         while self.engine.is_ready(self.stream):
             self.engine.decode_stream(self.stream)
             result = self.engine.get_result(self.stream)
@@ -111,11 +124,16 @@ class Recorder:
         if self.echo is not None:
             self.echo.flush()
 
-    def frame(self):
+    def frame(self, *, deadline=None):
         while len(self.pending) < FRAME * 2:
+            remaining = 3 if deadline is None else min(3, deadline - monotonic())
+            if remaining <= 0:
+                raise TimeoutError
             try:
-                self.pending.extend(self.q.get(timeout=3))
+                self.pending.extend(self.q.get(timeout=remaining))
             except queue.Empty:
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError from None
                 raise AudioError("麦克风没有返回音频，请检查连接") from None
         frame = bytes(self.pending[:FRAME * 2])
         del self.pending[:FRAME * 2]
@@ -257,16 +275,16 @@ class Player:
             count = yield output
 
 
+def device_options(available, selected, *, required=False):
+    if (required and not selected) or (selected and selected not in available):
+        raise AudioError("找不到已选音频设备，请重新选择")
+    return dict(device_id=device_id(available.get(selected)), buffersize_msec=60, backends=BACKENDS)
+
+
 def open_devices(stack: ExitStack, config, recorder, player):
     available = devices()
-
-    def options(name):
-        selected = config[name]
-        if selected and selected not in available[name]:
-            raise AudioError("找不到已选音频设备，请重新选择")
-        return dict(device_id=device_id(available[name].get(selected)), buffersize_msec=60, backends=BACKENDS)
-
-    output_options, input_options = options("speaker"), options("mic")
+    output_options = device_options(available["speaker"], config["speaker"])
+    input_options = device_options(available["mic"], config["mic"])
     output = stack.enter_context(ma.PlaybackDevice(
         sample_rate=OUTPUT_RATE, nchannels=2, **output_options))
     mic = stack.enter_context(ma.CaptureDevice(

@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from heybox import audio, settings, wakewords
 
 
@@ -43,6 +45,27 @@ class WakeWordsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "decoder failure"):
                 audio.Wake(["你好小星"], self.root)
         self.assertFalse(paths[0].exists())
+
+    def test_boost_broadens_only_local_keyword_search_and_limits_weak_input_gain(self):
+        with patch.object(audio.sherpa_onnx, "KeywordSpotter") as decoder:
+            decoder.return_value.is_ready.return_value = False
+            raw = np.full(audio.FRAME, 100, dtype="<i2")
+            for boost in (False, True):
+                wake = audio.Wake(settings.WORDS, self.root, boost=boost)
+                self.assertEqual(decoder.call_args.kwargs["max_active_paths"], 8 if boost else 4)
+
+                def sample(source):
+                    wake.feed(source)
+                    values = wake.stream.accept_waveform.call_args.args[1]
+                    return float(values[0] * 32768)
+
+                self.assertEqual(sample(raw), 1600 if boost else 100)
+                self.assertTrue((raw == 100).all())
+                self.assertEqual(sample(raw * 100), 13500 if boost else 10000)
+                self.assertEqual(sample(np.full(audio.FRAME, -32768, "<i2")), -32768)
+                self.assertEqual(sample(raw), 100)
+                wake.reset()
+                self.assertEqual(sample(raw), 1600 if boost else 100)
 
     def test_unsupported_pronunciation_does_not_reach_native_decoder(self):
         with patch.object(audio.sherpa_onnx, "KeywordSpotter") as decoder:

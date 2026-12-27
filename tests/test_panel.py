@@ -1,6 +1,7 @@
 """Exercise the fnOS panel through a private Unix socket. No devices or providers."""
 from concurrent.futures import ThreadPoolExecutor
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ ADMIN = (("X-Trim-Userid", "42"), ("X-Trim-Isadmin", "true"))
 JSON = ("Content-Type", "application/json")
 MARKER = ("X-HeyBox", "1")
 WRITE = (JSON, MARKER, ("Sec-Fetch-Site", "same-origin"))
+MIC = dict(ms=8000, level=100, peak=1200, rms=300, speech_ms=500, clipped_ms=0, hits=1, boosted_hits=3)
 CREDS = {name: "stub-" + name for name in settings.SECRETS}
 PROBE = dict(config_ok=True, digital_wake=True, digital_question=True, volume=15,
              devices_opened=True, devices_closed=True, stimulus_played=True,
@@ -70,6 +72,163 @@ class PanelTest(unittest.TestCase):
                     self.assertNotIn(secret.encode(), body)
                 self.assertNotIn(b"private-marker", body)
                 return json.loads(body) if response.headers.get_content_type() == "application/json" else body
+
+    def test_sound_diagnostics_require_current_admin_saved_settings_and_explicit_post(self):
+        args = {"revision":self.worker.revision}
+        for route in ("/mic-check", "/sound-info", "/mic-cancel", "/speaker-check"):
+            self.request(route, 404)
+            self.request(route, 403, args, auth=())
+            self.request(route, 403, args, headers=(JSON, MARKER, ("Sec-Fetch-Site", "cross-site")))
+            self.request(route, 400, {"revision":"old"})
+            self.request(route, 400, {**args, "mic":"unapproved"})
+        with patch.object(server.mixer, "inspect", return_value={"pair":"USB"}) as info:
+            self.assertEqual(self.request("/sound-info", payload=args), {"pair":"USB"})
+            info.assert_called_once_with(settings.load())
+        self.request("/mic-check", 400, args)
+        self.request("/speaker-check", 400, {**args, "volume":15})
+        self.spawn.assert_not_called()
+        self.devices.assert_not_called()
+        self.assertFalse(settings.path().exists())
+
+    def test_mic_test_only_sends_saved_input_and_words_and_leaves_no_report(self):
+        settings.save(dict(settings.DEFAULTS, mic="USB", chat_key=CREDS["chat_key"], agent_key=CREDS["agent_key"],
+                           dialog="openclaw", local_asr=False, local_tts=False))
+        args = {"revision":self.worker.revision}
+        before = settings.path().read_bytes()
+        child = self.spawn.return_value
+        child.returncode = child.poll.return_value = 0
+        child.stdout = io.BytesIO((json.dumps(MIC)+"\n"+json.dumps({"finished":MIC})).encode())
+        self.assertEqual(self.request("/mic-check", payload=args), MIC)
+        self.assertEqual(self.spawn.call_args.args[0], [sys.executable, "-m", "heybox.mic_check"])
+        self.assertEqual(json.loads(child.stdin.write.call_args.args[0]), {"mic":"USB", "wake":settings.WORDS})
+        self.assertTrue(child.stdout.closed)
+        state = self.request("/state")
+        self.assertFalse(state["running"])
+        self.assertNotIn("mic_check", state)
+        self.assertIsNone(self.worker.mic_id)
+        self.assertEqual(settings.path().read_bytes(), before)
+        self.devices.assert_not_called()
+        self.music.assert_not_called()
+
+    def test_mic_abort_is_immediate_and_scoped_to_one_process(self):
+        settings.save(dict(settings.DEFAULTS, mic="USB"))
+        args = {"revision":self.worker.revision}
+        child = self.spawn.return_value
+        ready, cancelled = threading.Event(), threading.Event()
+        def poll():
+            yield json.dumps(MIC)
+            ready.set()
+            cancelled.wait(1.5)
+            yield json.dumps({"finished":MIC})
+        child.stdout.__iter__.side_effect = poll
+        child.kill.side_effect = cancelled.set
+        with ThreadPoolExecutor(max_workers=1) as http:
+            future = http.submit(self.request, "/mic-check", 400, args)
+            self.assertTrue(ready.wait(1))
+            state = self.request("/state")
+            self.assertEqual(state["mic_check"], MIC)
+            self.assertTrue(state["testing"] and state["running"])
+            self.request("/mic-check", 400, args)
+            self.request("/audio-check", 400, args)
+            self.request("/speaker-check", 400, {**args, "volume":15})
+            self.request("/save", 400, {**args, "volume":25})
+            self.request("/mic-cancel", 400, {**args, "mic_id":"older"})
+            child.kill.assert_not_called()
+            stop = {**args, "mic_id":state["mic_id"]}
+            self.assertFalse(self.request("/mic-cancel", payload=stop)["running"])
+            self.assertIn("已停止", future.result()["error"])
+            self.request("/mic-cancel", 400, stop)
+        child.kill.assert_called_once()
+        self.assertTrue(child.wait.called)
+        self.assertIsNone(self.worker.mic_reading)
+        self.assertFalse(self.worker.testing_chat.locked())
+        self.devices.assert_not_called()
+
+    def test_mic_check_rejects_busy_worker_or_queued_recording(self):
+        settings.save(dict(settings.DEFAULTS, mic="USB"))
+        args = {"revision":self.worker.revision}
+        with self.worker.edit:
+            self.request("/mic-check", 400, args)
+            self.request("/audio-check", 400, args)
+        for attr in ("process", "probe"):
+            with patch.object(self.worker, attr, self.spawn.return_value):
+                self.request("/mic-check", 400, args)
+                self.request("/mic-cancel", 400, args)
+        self.spawn.assert_not_called()
+        self.spawn.return_value.kill.assert_not_called()
+        self.assertFalse(self.worker.testing_chat.locked())
+
+    def test_mic_check_rejects_bad_events_and_reaps_invalid_or_failed_children(self):
+        settings.save(dict(settings.DEFAULTS, mic="USB"))
+        args = {"revision":self.worker.revision}
+        child = self.spawn.return_value
+        for bad in (dict(raw="private-marker"), dict(ms=True), dict(ms=8001), dict(ms=0),
+                    dict(level=-1), dict(rms=4000), dict(hits=4), dict(boosted_hits=8),
+                    dict(peak=32769), dict(speech_ms=3401), dict(clipped_ms=8120)):
+            for terminal in (False, True):
+                data = {**MIC, **bad}
+                child.stdout = io.BytesIO(json.dumps({"finished":data} if terminal else data).encode())
+                child.returncode = 0
+                self.request("/mic-check", 400, args)
+                self.assertFalse(self.worker.testing_chat.locked() or self.worker.status()["running"])
+                self.assertTrue(child.stdout.closed)
+        self.assertTrue(child.kill.called and child.wait.called)
+        child.stdout = io.BytesIO()
+        child.stdin.write.side_effect = BrokenPipeError("private-marker")
+        self.request("/mic-check", 400, args)
+        self.assertTrue(child.stdout.closed)
+        self.spawn.side_effect = OSError("private-marker")
+        self.request("/mic-check", 400, args)
+        self.assertFalse(self.worker.testing_chat.locked() or self.worker.edit.locked())
+
+    def test_mic_watchdog_and_failed_device_release_lock(self):
+        settings.save(dict(settings.DEFAULTS, mic="USB"))
+        args = {"revision":self.worker.revision}
+        child = self.spawn.return_value
+        child.stdout = io.BytesIO()
+        with patch.object(server.threading, "Timer") as timer:
+            timer.return_value.start.side_effect = lambda: timer.call_args.args[1]()
+            self.assertIn("超时", self.request("/mic-check", 400, args)["error"])
+            timer.return_value.cancel.assert_called_once()
+            child.kill.assert_called()
+        child.returncode = child.poll.return_value = 3
+        child.stdout = io.BytesIO()
+        self.assertIn("找不到", self.request("/mic-check", 400, args)["error"])
+        self.assertFalse(self.worker.testing_chat.locked() or self.worker.edit.locked())
+
+    def test_speaker_voice_only_uses_saved_output_and_bounded_gain(self):
+        settings.save(dict(settings.DEFAULTS, mic="mic", speaker="USB", volume=22, tts_key=CREDS["tts_key"]))
+        before = settings.path().read_bytes()
+        args = {"revision":self.worker.revision, "volume":30}
+        for bad in (dict(volume=True), dict(volume=30.0), dict(volume=85), dict(revision="old"),
+                    dict(speaker="other"), dict(text="private-marker")):
+            self.request("/speaker-check", 400, {**args, **bad})
+        with self.worker.edit:
+            self.request("/speaker-check", 400, args)
+        self.devices.assert_not_called()
+        report = dict(played=True, peak=5300, frames=90000, pcm_active=True,
+                      hw_moved=True, mixer_mute=False, mixer_percent=30)
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(report).encode()
+        self.assertEqual(self.request("/speaker-check", payload=args), report)
+        self.assertEqual(self.devices.call_args.args[0][1:], ["-m", "heybox.music_check", "--voice"])
+        self.assertEqual(json.loads(self.devices.call_args.kwargs["input"]), dict(limit=30, speaker="USB", volume=22))
+        self.request("/speaker-check", 400, {**args, "volume":15})
+        self.devices.return_value.stdout = json.dumps(dict(report, peak=7500)).encode()
+        self.request("/speaker-check", 400, args)
+        self.devices.side_effect = subprocess.TimeoutExpired("private-marker", 20)
+        self.assertIn("超时", self.request("/speaker-check", 400, args)["error"])
+        self.assertEqual(settings.path().read_bytes(), before)
+        self.music.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_wake_boost_is_opt_in_and_default_is_omitted_for_rollback(self):
+        self.assertFalse(self.request("/settings")["settings"]["wake_boost"])
+        self.request("/save", 400, {"wake_boost":1})
+        self.request("/save", payload={"wake_boost":True})
+        self.assertTrue(settings.load()["wake_boost"])
+        self.request("/save", payload={"wake_boost":False})
+        self.assertNotIn("wake_boost", json.loads(settings.path().read_text()))
 
     def test_music_actions_are_admin_only_and_separate_from_settings(self):
         self.request("/music-status", 403, {}, auth=())

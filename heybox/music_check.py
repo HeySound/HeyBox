@@ -4,18 +4,16 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
 from time import monotonic, sleep
 
 import numpy as np
 
-from . import audio, settings
+from . import audio, mixer, settings
+from .models import ModelError
 from .music import MusicError, MusicTimeout
 
 _ALSA = Path("/proc/asound")
-_ROUTE = re.compile(r"plughw:CARD=([A-Za-z0-9_-]{1,32}),DEV=(\d{1,3})")
 _BLOCK = audio.OUTPUT_RATE // 40  # 25 ms
 _PREVIEW_BYTES = 3 * audio.OUTPUT_RATE * 4
 
@@ -60,32 +58,6 @@ def _output(config):
     if choice not in outputs:
         raise MusicError("找不到已选音箱")
     return outputs[choice]
-
-
-def _mixer(card):
-    binary = shutil.which("amixer", path="/usr/bin:/bin:/usr/sbin:/sbin")
-    if not binary:
-        return None, None
-    try:
-        result = subprocess.run([binary, "-c", card, "scontents"], timeout=1, check=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, env={"LC_ALL": "C"})
-    except (OSError, subprocess.SubprocessError):
-        return None, None
-    # Never confuse capture, mic monitoring or an unrelated headphone switch
-    # with the speaker. A single enabled channel is enough to pass audio.
-    muted, levels = [], []
-    for section in result.stdout.decode("ascii", "replace").split("Simple mixer control ")[1:]:
-        if not re.match(r"'(?:Master|PCM|Speakers?)',0\s", section, re.I):
-            continue
-        channels = " ".join(re.findall(r"^\s*[^:\n]+: Playback ([^\n]*)", section, re.M))
-        switches = re.findall(r"\[(on|off)\]", channels)
-        volumes = [int(v) for v in re.findall(r"\[(\d{1,3})%\]", channels) if int(v) <= 100]
-        if switches:
-            muted.append("on" not in switches)
-        if volumes:
-            levels.append(max(volumes))
-    return (any(muted) if muted else None), min(levels, default=None)
 
 
 def _observe(pcm_dir, pointers, report):
@@ -168,19 +140,46 @@ def _chimes():
     return np.repeat(samples, 2).tobytes()
 
 
-def tone(config):
-    """Two local chimes. Never open a microphone or ask the music service."""
+def _voice_sample():
+    """Fixed local speech, preceded by a soft chime for outputs slow to unmute."""
+    from . import local
+    rate = audio.OUTPUT_RATE
+    lead = _chimes()[:4 * rate * 3 // 4]
+    # Attenuate the first chime and keep a short pause before speech.
+    lead = (np.frombuffer(lead, "<i2") // 3).astype("<i2").tobytes()
+    pcm = _clip(local.speak("你好，我是小飞。现在测试音箱。"), 4)
+    voice = np.frombuffer(pcm[:4 * rate * 15 // 4], "<i2").astype(np.float32)
+    peak = np.abs(voice).max(initial=0)
+    if peak < 64:
+        raise MusicError("本地合成音量过低，未播放")
+    voice *= 26000 / peak
+    n = min(rate // 50, len(voice) // 2)
+    voice[-2 * n:] *= np.repeat(np.linspace(1, 0, n), 2)
+    return lead + voice.astype("<i2").tobytes()
+
+
+def tone(config, *, voice_limit=None):
+    """Local chimes or fixed speech. Never open a microphone or ask a service."""
     report = dict(played=False, peak=0, frames=0, pcm_active=False, hw_moved=False,
                   mixer_mute=None, mixer_percent=None)
     try:
         output = _output(config)
         pcm_dir = None
-        route = _ROUTE.fullmatch(output) if isinstance(output, str) else None
+        route = mixer.ROUTE.fullmatch(output) if isinstance(output, str) else None
         if route:
             pcm_dir = _ALSA / route[1] / ("pcm" + route[2] + "p")
-            report["mixer_mute"], report["mixer_percent"] = _mixer(route[1])
-        complete = _play(output, _chimes(), min(config["volume"], 15), report, pcm_dir)
+            values = mixer.levels(mixer.read_card(route[1]), "speaker")
+            report.update(mixer_mute=values["muted"], mixer_percent=values["percent"])
+        if voice_limit is not None:
+            if type(voice_limit) is not int or voice_limit not in (15, 30, 50):
+                raise MusicError("试听音量无效")
+            pcm, limit = _voice_sample(), voice_limit
+        else:
+            pcm, limit = _chimes(), 15
+        complete = _play(output, pcm, min(config["volume"], limit), report, pcm_dir)
         report["played"] = complete and report["frames"] > 0
+    except (ModelError, audio.AudioError, audio.ma.DecodeError):
+        raise MusicError("本地合成失败，请检查内置语音模型") from None
     except (OSError, ValueError, audio.ma.MiniaudioError):
         raise MusicError("无法打开试听音箱，请检查设备连接和占用情况") from None
     return report
@@ -228,12 +227,16 @@ def check(config, play=False):
 
 if __name__ == "__main__":
     try:
-        cfg = settings.load()
-        preview = sys.argv[1:] == ["--preview"]
-        chime = sys.argv[1:] == ["--tone"]
-        if preview or chime:
-            cfg["speaker"] = sys.stdin.buffer.read(2048).decode()
-        report = tone(cfg) if chime else check(cfg, play=preview)
+        if sys.argv[1:] == ["--voice"]:
+            cfg = json.loads(sys.stdin.buffer.read(8192))
+            report = tone(cfg, voice_limit=cfg["limit"])
+        else:
+            cfg = settings.load()
+            preview = sys.argv[1:] == ["--preview"]
+            chime = sys.argv[1:] == ["--tone"]
+            if preview or chime:
+                cfg["speaker"] = sys.stdin.buffer.read(2048).decode()
+            report = tone(cfg) if chime else check(cfg, play=preview)
     except MusicError as error:
         report = {"error": str(error)}
     print(json.dumps(report))

@@ -13,6 +13,7 @@ const inputs = () => Array.from(form.querySelectorAll("input, select"));
 const modal = () => editors.find(sheet => sheet.open);
 const binding = $("musicBinding");  // One-shot login outside the settings form and its snapshots.
 let musicBound = null, musicStatusRequest = 0, certificate = null;
+let soundRequest = 0, soundPair = "", micSession = null;
 const powers = [$("toggle"), $("mobileToggle")];
 let generation = 0, clearNotice;
 const removed = new Set();
@@ -164,7 +165,7 @@ async function api(route, data) {
   };
   const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 :
     route === "audio-check" ? 103000 : route === "music-check" ? 70000 :
-    route === "music-bind" ? 45000 : 15000;
+    route === "music-bind" ? 45000 : ["mic-check", "speaker-check"].includes(route) ? 25000 : 15000;
   if (route === "music-bind") options.redirect = "error";
   const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(timeout)});
   const result = await response.json();
@@ -224,9 +225,11 @@ function controls() {
   const edit = modal();
   for (const sheet of editors) {
     for (const el of sheet.querySelectorAll("input,select,button")) el.disabled = busy;
-    sheet.querySelector(".commit").disabled = busy || !dirty || conflict;
+    const commit = sheet.querySelector(".commit");
+    if (commit) commit.disabled = busy || !dirty || conflict;
   }
   const disabled = !ready || dirty || busy || conflict;
+  if (edit === $("soundSheet")) soundControls(disabled);
   musicControls(disabled);
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
   $("probe").disabled = $("modelCheck").disabled = $("dialogueTest").disabled = disabled;
@@ -258,7 +261,7 @@ function controls() {
 }
 function summaries() {
   const c = readForm();
-  describe("wakeSheet", c.wake.join(" · ") || "选择唤醒词");
+  describe("wakeSheet", c.wake.length ? c.wake.join(" · ") + (c.wake_boost ? " · 增强" : "") : "选择唤醒词");
   describe("voiceSheet", (c.duplex ? "全双工 · " : "") + (c.local_asr ? "本地识别" : "外部识别") + " · " +
     (c.local_tts ? "本地合成" : "外部合成"));
   describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
@@ -273,7 +276,8 @@ function summaries() {
   }
   $("level").textContent = c.volume + "%";
 }
-function markDirty() {
+function markDirty(event) {
+  if (event?.target === $("voiceLimit")) return;
   if (!ready) return;
   dirty = changes().length > 0;
   updateModes();
@@ -299,17 +303,21 @@ function paint() {
   main.dataset.mode = mode;
   hero.classList.toggle("playing", !failed && (playing || phase === "正在回答"));
   $("status").textContent = phase === "连接中断" ? "状态不可用" : failed ? "需要检查" :
-    starting ? "正在准备" : running ? "麦克风已开启" : "麦克风已关闭";
+    current.testing ? "临时自检中" : starting ? "正在准备" : running ? "麦克风已开启" : "麦克风已关闭";
+  if (running && current.wake_count) $("status").textContent += " · 唤醒 " + current.wake_count + " 次";
   const title = phase === "连接中断" ? phase : !running ?
     (failed ? "启动异常" : "开启语音助手") : phase === "请在提示音后说话" ? "正在聆听" : phase;
   if ($("active").textContent !== title) $("active").textContent = title;
   $("helptext").textContent = failed ? (running ? "请查看下方提示" : "检查连接后重试") :
-    !running || listening ? "说" + spoken + "唤醒" :
+    !running ? "先开启麦克风，等显示「等待唤醒」再说话" :
+    listening ? "说" + spoken + "唤醒" :
+    current.mic_check ? "临时收音，结束后自动关麦" :
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
     starting ? "正在连接麦克风和音箱" : current.testing ? "低音量录放和固定问题测试" :
     saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
-  $("examples").textContent = "说" + spoken + "，听到提示音后再说指令。每次操作都要重新唤醒。";
+  $("examples").textContent = "先开启麦克风，显示「等待唤醒」后说" + spoken +
+    "。听到提示音后再说指令。没有反应时，关麦后到「设备与连接」做麦克风自检。";
   $("detail").textContent = current.detail || "";
   $("detail").hidden = !current.detail;
   controls();
@@ -405,6 +413,7 @@ function openSheet(sheet) {
     if (field("music_mode").value === "builtin") refreshMusicStatus();
   }
   note(dirty ? "应用时也会保存主页上尚未应用的更改。" : "");
+  if (sheet === $("soundSheet")) openSound();
   controls();
 }
 function editMode(ai) {
@@ -418,7 +427,9 @@ function editMode(ai) {
 $("aiTab").onclick = () => editMode(true);
 $("basicTab").onclick = () => editMode(false);
 function cancelSheet(sheet) {
+  if (sheet === $("soundSheet") && micSession) return stopMicCheck();
   if (busy) return;
+  if (sheet === $("soundSheet")) soundRequest++;
   for (const [el, value, checked, placeholder] of snapshot.fields) {
     if (el.type === "checkbox") el.checked = checked;
     else el.value = value;
@@ -453,7 +464,7 @@ $("undo").onclick = () => {
 };
 form.onsubmit = event => {
   event.preventDefault();
-  if (!dirty || !ready || busy || conflict) return;
+  if (!dirty || !ready || busy || conflict || $("soundSheet").open) return;
   const data = readForm();
   if (data.weather_city && !saved.cities.includes(data.weather_city.replace(/市$/, ""))) {
     note("请从列表选择城市，暂不支持的地区可选择邻近城市。", true);
@@ -484,6 +495,186 @@ for (const toggle of powers) {
     paint();
   });
 }
+function soundControls(disabled) {
+  const locked = disabled || running || current?.state === "连接中断";
+  $("micTest").disabled = locked || !saved.settings.mic;
+  $("speakerCheck").disabled = $("voiceLimit").disabled = locked || !saved.settings.speaker;
+  $("usePair").disabled = locked || !soundPair;
+  $("micTest").hidden = !!micSession;
+  $("micStop").hidden = !micSession;
+  $("micStop").disabled = !micSession || micSession.stopping || micSession.stopRequested;
+}
+function mixerLabel(id, device, info, input) {
+  const el = $(id);
+  const parts = [];
+  if (!device) parts.push("请在主页选择具体设备并应用");
+  else if (info) {
+    if (info.muted !== null) parts.push(info.muted ? "声卡已静音" : "声卡开关已开");
+    if (info.percent !== null) parts.push((input ? "输入 " : "输出 ") + info.percent + "%");
+    if (info.db !== null) parts.push(info.db + " dB");
+  }
+  el.textContent = parts.join(" · ") || "声卡音量未知";
+  el.classList.toggle("caution", !device || !!info?.muted || info?.percent === 0);
+}
+function voiceHint() {
+  const level = Math.min(saved.settings.volume, +$("voiceLimit").value);
+  $("voiceHint").textContent = saved.settings.speaker ?
+    "提示音和本地短句 · 本次 " + level + "%。不收音，不改日常音量。请先摘下耳机。" : "选择输出设备后可单独试听，不收音。";
+}
+$("voiceLimit").onchange = voiceHint;
+async function openSound() {
+  const request = ++soundRequest;
+  const cfg = saved.settings;
+  soundPair = "";
+  $("usePair").hidden = true;
+  $("voiceLimit").value = "15";
+  voiceHint();
+  $("soundMic").textContent = cfg.mic || "麦克风 · 系统默认";
+  $("soundSpeaker").textContent = cfg.speaker || "音箱 · 系统默认";
+  $("inputMixer").textContent = $("outputMixer").textContent = "正在读取声卡…";
+  $("micWords").textContent = "说" + cfg.wake.map(w => "「" + w + "」").join("或") +
+    "。当前使用" + (cfg.wake_boost ? "增强" : "标准") + "档。";
+  drawMic(null);
+  if (dirty) note("只测试已保存的设备。请先关闭自检，应用或取消主页更改。");
+  else if (running) note("请先关闭语音助手或结束正在运行的自检。");
+  else if (!cfg.mic) note("请先在主页选择具体的麦克风并应用更改。");
+  // Mixer queries read metadata only. A device may work without a readable mixer.
+  const info = await api("sound-info", {revision}).catch(() => null);
+  if (request !== soundRequest || !$("soundSheet").open) return;
+  mixerLabel("inputMixer", cfg.mic, info?.mic, true);
+  mixerLabel("outputMixer", cfg.speaker, info?.speaker, false);
+  if (info?.pair && (!cfg.mic || !cfg.speaker) &&
+      available.mic.includes(info.pair) && available.speaker.includes(info.pair)) {
+    soundPair = info.pair;
+    $("usePair").textContent = "输入和输出都选用 " + soundPair;
+    $("usePair").hidden = false;
+  }
+  controls();
+}
+$("usePair").onclick = () => {
+  if (!soundPair || busy || dirty || conflict || running) return;
+  field("mic").value = field("speaker").value = soundPair;
+  $("soundSheet").close();
+  snapshot = null;
+  markDirty();
+  note("已选中同一台 USB 设备。请核对后应用更改。");
+};
+function drawMic(r, finished = false) {
+  const db = n => n ? 20 * Math.log10(n / 32768) : -Infinity;
+  const peak = r?.peak || 0;
+  const level = Math.max(-66, db(finished ? peak : r?.level));
+  const meter = $("micMeter");
+  meter.firstElementChild.style.width = ((level + 66) * 100 / 66) + "%";
+  meter.setAttribute("aria-valuenow", Math.round(level));
+  meter.setAttribute("aria-valuetext", level <= -66 ? "低于量程" : Math.round(level) + " dBFS");
+  meter.classList.toggle("hot", level > -1);
+  $("micPeak").textContent = "峰值 " + (peak ? db(peak).toFixed(1) + " dBFS" : r ? "无信号" : "—");
+  $("micVoice").textContent = "疑似人声 " + (r ? (r.speech_ms / 1000).toFixed(1) + " 秒" : "—");
+  $("micStage").textContent = finished ? "收音结束" : r ? "请说唤醒词" : "准备收音";
+  $("micTime").textContent = !r ? "8 秒" : finished ? "已收音 " + (r.ms / 1000).toFixed(1) + " 秒" :
+    "剩余 " + Math.ceil((8000 - r.ms) / 1000) + " 秒";
+  const matches = mask => saved.settings.wake.filter((w,i) => mask & (1 << i)).join("、") || "未命中";
+  $("micCompare").hidden = !r;
+  $("micCompare").textContent = r ? "标准档　" + matches(r.hits) + "\n增强档　" + matches(r.boosted_hits) : "";
+}
+function micResult(r) {
+  const boost = saved.settings.wake_boost;
+  const hit = boost ? r.boosted_hits : r.hits;
+  const alternative = boost ? r.hits : r.boosted_hits;
+  const feedback = hit ? "当前档已命中唤醒词。日常使用请关闭自检，再开启麦克风。" :
+    alternative ? "只有" + (boost ? "标准" : "增强") + "档命中，可到「唤醒词」切换后重试。" :
+    !r.peak ? "输入全为零。请检查实体麦克风开关、插头和声卡静音。" :
+    r.peak < 328 && r.rms < 64 ? "输入很弱。请确认麦克风已打开，靠近后再试。" :
+    r.speech_ms < 160 ? "收到了信号，未检测到明显人声。请确认所选输入并靠近说话。" :
+    "检测到疑似人声，两档均未命中。请在安静处完整说出上面的唤醒词。";
+  const warning = r.ms < 7500 ? "收音时间不足，请检查连接。" : r.clipped_ms >= 60 ? "输入可能削波，请稍远一些。" : "";
+  note(warning + feedback, !hit || !!warning);
+}
+async function followMic(session) {
+  if (session !== micSession) return;
+  try {
+    const state = await api("state");
+    if (session !== micSession) return;
+    if (state.mic_check && state.revision === revision && (!session.id || session.id === state.mic_id)) {
+      session.id = state.mic_id;
+      if (session.stopRequested) {
+        session.stopRequested = false;
+        await stopMicCheck();
+      }
+      if (session !== micSession) return;
+      $("micStop").disabled = session.stopping;
+      if (Number.isInteger(state.mic_check.ms) && !session.stopping) {
+        drawMic(state.mic_check);
+        note();
+      }
+    }
+  } catch { /* The bounded POST still delivers the final result. */ }
+  if (session === micSession) session.timer = setTimeout(() => followMic(session), 300);
+}
+async function stopMicCheck() {
+  const session = micSession;
+  if (!session || session.stopping) return;
+  if (!session.id) {
+    session.stopRequested = true;
+    $("micStop").disabled = true;
+    return note("正在请求停止，等待设备响应…");
+  }
+  session.stopping = true;
+  $("micStop").disabled = true;
+  note("正在停止收音…");
+  try {
+    await api("mic-cancel", {revision, mic_id:session.id});
+  } catch {
+    if (session !== micSession) return;
+    session.stopping = false;
+    $("micStop").disabled = false;
+    note("未收到停止确认，请检查设备状态。", true);
+  }
+}
+$("micStop").onclick = stopMicCheck;
+window.addEventListener("pagehide", () => {
+  if (micSession?.id && !micSession.stopping) {
+    // Best effort only. The server must still release the device on its own.
+    fetch("/app/heybox/mic-cancel", {method:"POST", keepalive:true,
+      headers:{"Content-Type":"application/json","X-HeyBox":"1"},
+      body:JSON.stringify({revision, mic_id:micSession.id})}).catch(() => {});
+  }
+});
+$("micTest").onclick = () => task(async () => {
+  const session = micSession = {id:null, stopping:false, stopRequested:false};
+  soundControls(true);
+  drawMic(null);
+  $("soundSheet").querySelector(".editor").scrollTop = 0;
+  note("正在打开已保存的麦克风，显示「请说唤醒词」后再说话…");
+  try {
+    session.timer = setTimeout(() => followMic(session), 150);
+    const r = await api("mic-check", {revision});
+    drawMic(r, true);
+    micResult(r);
+  } catch (e) {
+    drawMic(null);
+    if (e.message === "麦克风自检已停止") {
+      $("micStage").textContent = "已停止";
+      note("自检已停止，麦克风已释放。");
+    } else if (e.name === "TimeoutError" || e.name === "TypeError" || e.name === "SyntaxError") {
+      await stopMicCheck();
+      note("连接中断，未收到自检结果。请刷新确认状态。", true);
+    } else throw e;
+  } finally {
+    clearTimeout(session.timer);
+    micSession = null;
+  }
+});
+$("speakerCheck").onclick = () => task(async () => {
+  const volume = +$("voiceLimit").value;
+  note("正在合成并播放测试短句…");
+  const r = await api("speaker-check", {revision, volume});
+  const state = r.mixer_mute ? "声卡已静音。" : r.mixer_percent === 0 ? "声卡输出为零。" :
+    r.hw_moved ? "声卡播放指针已前进。" : "未确认声卡播放进度。";
+  note((r.played ? "已送出人声。" : "未能完整播放。") + state +
+    "若没听到，请检查音箱的 USB 输入模式、耳机插孔和实体音量。", !r.played || r.mixer_mute || r.mixer_percent === 0);
+});
+
 function musicControls(disabled) {
   const builtin = field("music_mode").value === "builtin";
   $("builtinMusic").hidden = !builtin;

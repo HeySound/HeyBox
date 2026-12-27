@@ -235,7 +235,7 @@ class ToneTests(unittest.TestCase):
         self.enterContext(patch("socket.socket", side_effect=AssertionError))
         self.enterContext(patch.object(audio.ma, "CaptureDevice", side_effect=AssertionError))
         self.enterContext(patch.object(music_check, "sleep"))
-        self.which = self.enterContext(patch.object(music_check.shutil, "which", return_value=None))
+        self.which = self.enterContext(patch.object(music_check.mixer.shutil, "which", return_value=None))
         self.run = self.enterContext(patch.object(subprocess, "run"))
         self.output = self.enterContext(patch.object(audio.ma, "PlaybackDevice"))
         self.start = self.output.return_value.__enter__.return_value.start
@@ -263,6 +263,36 @@ class ToneTests(unittest.TestCase):
             self.assertEqual(result, dict(played=True, peak=peak, frames=int(np.count_nonzero(self.frames[:, 0])),
                                           pcm_active=False, hw_moved=False, mixer_mute=None, mixer_percent=None))
         self.run.assert_not_called()
+
+    def test_local_speech_preview_caps_both_gain_and_length(self):
+        source = audio.wav(np.tile(np.arange(-3000, 3000, dtype="<i2"), 20).tobytes())
+
+        def consume(feed):
+            self.frames = np.frombuffer(b"".join(feed.send(2400) for _ in range(100)), "<i2").reshape(-1, 2)
+
+        self.start.side_effect = consume
+        with patch("heybox.local.speak", return_value=source) as speak:
+            for level, limit in ((85, 15), (85, 30), (85, 50), (5, 50)):
+                self.config["volume"] = level
+                report = music_check.tone(self.config, voice_limit=limit)
+                self.assertTrue(report["played"])
+                self.assertAlmostEqual(report["peak"], min(level, limit)*260, delta=2)
+                self.assertEqual(speak.call_args.args, ("你好，我是小飞。现在测试音箱。",))
+                self.assertTrue(np.array_equal(self.frames[:, 0], self.frames[:, 1]))
+                self.assertFalse(self.frames[216000:].any())
+                self.assertGreater(self.frames[36000:].max(), self.frames[:36000].max())
+        self.run.assert_not_called()
+
+    def test_local_speech_invalid_or_silent_sample_does_not_open_output(self):
+        with patch("heybox.local.speak", return_value=audio.wav(bytes(8000))) as speak:
+            for level in (True, 15.0, 45, 90):
+                with self.assertRaises(MusicError):
+                    music_check.tone(self.config, voice_limit=level)
+            speak.assert_not_called()
+            with self.assertRaises(MusicError):
+                music_check.tone(self.config, voice_limit=15)
+            speak.assert_called_once()
+        self.output.assert_not_called()
 
     def test_zeroes_at_callback_do_not_report_success(self):
         original = audio.Player.playback
