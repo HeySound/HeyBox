@@ -84,7 +84,7 @@ class OutputReadyTest(unittest.TestCase):
 
 class LiveAudioTest(unittest.TestCase):
     def setUp(self):
-        self.config = dict(settings.DEFAULTS, mic="old", speaker="old", music_username="stub", network="")
+        self.config = dict(settings.DEFAULTS, dialog="model", mic="old", speaker="old", music_username="stub", network="")
         self.status = Mock()
         self.events = []
         self.load = self.enterContext(patch.object(settings, "load"))

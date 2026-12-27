@@ -76,7 +76,7 @@ def main():
     elif args == ["listen"]:
         return listen()
     elif args == ["devices"]:
-        from .audio import devices
+        from .devices import devices
         print(json.dumps({k: list(v) for k, v in devices().items()}))
     elif len(args) in (2, 3) and args[0] == "wake-test":
         from .settings import WORDS

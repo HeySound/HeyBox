@@ -1,0 +1,157 @@
+# 用 Windows 显卡给 HeyBox 跑本地问答
+
+**基础模式可直接唤醒、调音量和使用已配置的飞牛音乐。** 需要接入对话模型或 OpenClaw 时切换到 AI 模式。本页以直连 Windows 上的 Ollama 为例，保留 NAS 的内置识别与合成。麦克风和音箱仍接在 NAS 上。电脑收到提问和短时对话上下文，返回文字。电脑休眠或断开时，本地控制仍可独立工作。
+
+| 已有条件 | 推荐连接 | HeyBox 中的服务地址示例 |
+| --- | --- | --- |
+| 需要在 NAS 终端操作 Windows，或希望加密传送问答 | Windows 上 Ollama 只监听本机，由 NAS 建立临时 SSH 隧道 | `http://127.0.0.1:11435/v1` |
+| 可信局域网已限制只有 NAS 能访问模型端口 | Windows 临时启动 Ollama，明确绑定该电脑的私网 IPv4 | `http://192.168.1.20:11435/v1` |
+
+[Ollama 的 Windows 版](https://docs.ollama.com/windows)支持 NVIDIA 显卡，[GPU 列表](https://docs.ollama.com/gpu)包含 RTX 3060。对 6 GB 显存，先试已在本机准备好的小型量化中文对话模型。例如 [qwen3:4b](https://ollama.com/library/qwen3:4b) 的 Q4_K_M 权重约 2.5 GB。运行还需要上下文缓存和计算空间，桌面程序也会占用显存。实际能否全部留在显卡上、等待多久，都要在这台电脑上测。
+
+## 1. 在 Windows 准备 Ollama
+
+已有本地服务和模型时跳到下方检查。首次配置用普通用户登录 Windows，建议使用下文要远程登录的同一个本地标准账号。先按 [Windows 要求](https://docs.ollama.com/windows)核对系统和 NVIDIA 驱动，再从 [Ollama 官网](https://ollama.com/download/windows)下载并运行 `OllamaSetup.exe`。默认安装到当前账号，打开后在后台提供 `127.0.0.1:11434` 服务。无需把模型端口加入防火墙例外。
+
+新开普通 PowerShell 窗口，确认使用默认本机服务。下面的 [pull 命令](https://docs.ollama.com/cli)会联网下载模型并占用磁盘空间，只需准备一次。
+
+```powershell
+ollama.exe --version
+ollama.exe pull qwen3:4b
+ollama.exe list
+```
+
+### 检查显卡和服务
+
+在仓库根目录用普通用户的 Windows PowerShell 5.1 或 PowerShell 7 运行 [HeyBox-Ollama.ps1](../scripts/windows/HeyBox-Ollama.ps1)。先查看脚本，再按自己电脑的脚本执行策略运行。工具不需要管理员权限，不安装程序或驱动，不下载模型，不调整防火墙或开机启动。
+
+```powershell
+.\scripts\windows\HeyBox-Ollama.ps1
+```
+
+默认的 `Check` 只读取 Ollama 程序位置、本机私网 IPv4、指定端口的监听情况和 `nvidia-smi` 报告的显卡、驱动与显存。不发送问答。默认检查 `127.0.0.1:11434`，可用 `-Port` 指定其他端口。电脑有虚拟网卡或 VPN 时，检查哪一个地址和 NAS 在同一网络。不要公开含个人路径或内网地址的输出。
+
+**已有 Ollama 在本机监听时直接复用。** 如果默认端口空闲且已安装程序，可在一个窗口用以下命令临时启动，保留这个窗口，在另一个窗口继续。
+
+```powershell
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Serve
+```
+
+`Serve` 前台启动一个 `ollama.exe serve`。所选端口已有任何 TCP 监听时会退出，不停止或替换已有服务。仅为本次子进程设置 2,048 token 默认上下文、单路并发、每张卡最多加载一个模型，禁用 Ollama 云功能并跳过自动清理。按 Ctrl+C 结束本次服务。已有服务的配置不会改变。Ollama 自身仍可能写入运行文件和缓存。[Ollama 运行参数](https://github.com/ollama/ollama/blob/main/envconfig/config.go)和[官方 FAQ](https://docs.ollama.com/faq)说明了这些设置。需要离线运行时，请检查当前版本是否支持 `OLLAMA_NO_CLOUD`，在启动日志确认 `Ollama cloud disabled: true`。
+
+## 2. 核对模型和问答
+
+先看清单，再把示例名换成其中一个完整的本地对话模型名，保留冒号后的标签。
+
+```powershell
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Models
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Test -Model 'qwen3:4b'
+```
+
+- `Models` 读取 [GET /api/tags](https://docs.ollama.com/api/tags)，过滤带远程模型标记和常见云标签的条目。清单为空时需自行准备模型。
+- `Test` 会加载所选模型，向 [POST /v1/chat/completions](https://docs.ollama.com/api/openai-compatibility) 发一句固定的中文测试请求，检查 `choices[0].message.content` 有没有非空文本。脚本不输出回答正文，不使用代理，不跟随重定向。单次请求限 60 秒，响应上限 1 MiB。
+- 成功后从 [GET /api/ps](https://docs.ollama.com/api/ps) 读取该模型的显存用量。可用指向同一实例的 `ollama ps` 复核 `PROCESSOR`，`100% GPU` 表示模型全部加载到显卡。显存不够或回答太慢，关闭占用显存的程序，优先试更小的本地模型。
+- 复用已有服务时，先核实其本地模式和模型来源。清单过滤无法约束服务端实际路由。Windows 本机测试通过也不能证明 NAS 已经连通。
+
+## 3. 只选一种连接方式
+
+### 优先用 SSH 登录和隧道
+
+这条路线允许你从 NAS 的终端操作 Windows，同时让 HeyBox 调用模型。命令行权限属于登录的 Windows 用户，HeyBox 仅访问模型接口，不持有 SSH 凭据，也不把语音指令交给 Windows 终端执行。
+
+下面用 `192.168.1.10` 表示 **NAS 的出站 IPv4**，`192.168.1.20` 表示 **Windows 的 IPv4**，`windowsuser` 表示普通 Windows 本地账号。全部换成自己的值，建议在路由器上保留两台设备的地址。不要把 SSH 或模型端口转发到公网。
+
+#### 在 Windows 本机准备 OpenSSH Server
+
+**仅用于首次安装。** 在 Windows 本机审阅 [HeyBox-Ssh.ps1](../scripts/windows/HeyBox-Ssh.ps1)，在脚本所在目录打开 64 位 Windows PowerShell 5.1。脚本不接受密码，不创建账号，不更改登录策略，也不启动模型。已有 SSH 服务、主机配置、端口占用或相关规则冲突时会停止，请保留原配置。
+
+先按实际情况替换两个示例地址。`NasIP` 是 Windows 看到的 NAS 来源地址，`WindowsIP` 是 Windows 当前使用的私网 IPv4。不要公开带有用户名和内网 IP 的输出。工具会打印当前终端身份。提升权限所用账号可能和桌面登录账号不同，远程登录建议使用已有的普通本地账号。
+
+```powershell
+.\HeyBox-Ssh.ps1 -NasIP '192.168.1.10' -WindowsIP '192.168.1.20'
+```
+
+默认只读。验证 Windows 网卡为可信的专用网络，三个防火墙配置文件均已开启且默认阻止入站。检查[生效的策略](https://learn.microsoft.com/powershell/module/netsecurity/get-netfirewallprofile)和已有 TCP 22 规则。若普通权限无法读取系统状态，可在管理员 PowerShell 中先重复上面的检查。非管理员检查会跳过 Windows 可选组件状态。
+
+确认地址无误后，在 **Windows 本机的管理员 PowerShell** 中手工运行以下命令。它会重新检查所有条件，并通过 [Windows 官方可选组件](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse)联网安装 OpenSSH Server。
+
+```powershell
+.\HeyBox-Ssh.ps1 -NasIP '192.168.1.10' -WindowsIP '192.168.1.20' -Install
+```
+
+- 安装会自动生成放行 TCP 22 的 `OpenSSH-Server-In-TCP` 规则。工具先临时阻断所有入站 TCP 22，安装后停用系统生成的规则。[显式阻断优先于普通放行](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)。
+- 工具为 `sshd.exe` [创建持久规则](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)，显式阻断 IPv6、非 NAS 来源、其他本机地址以及公用和域网络。仅放行指定网卡的专用网络上，指定 NAS IPv4 到指定 Windows IPv4 的 TCP 22。不会放行模型端口。
+- 服务保持手动启动。确认新服务正在监听并显示 ED25519 主机指纹后，工具解除临时阻断。安装失败时会尝试停掉新服务并保留临时阻断。请先查看错误并按下文撤销，不要直接重复安装、禁用防火墙或打开默认规则。
+- 端口限制约束来源设备，Windows 仍按原有策略验证登录账号。需要进一步限制账号时，单独参考微软的 [AllowUsers 配置](https://learn.microsoft.com/windows-server/administration/openssh/openssh-server-configuration)。Windows 重启后要再次连接，先在本机复核防火墙和设备地址，再由管理员运行 `Start-Service -Name sshd`。
+
+#### 核对主机指纹，在 NAS 登录
+
+在 **Windows 本机**查看 [SSH 主机公钥](https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement)的 [SHA256 指纹](https://man.openbsd.org/ssh-keygen#l)。如缺少 `ssh-keygen.exe`，可从 Windows「可选功能」添加 OpenSSH Client。只读取以 `.pub` 结尾的公钥。
+
+```powershell
+ssh-keygen.exe -l -E sha256 -f "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"
+```
+
+在 **NAS 终端**使用有权运行 OpenSSH 客户端的普通账号。下面的命令同时打开 Windows 命令行和一条[本地端口转发](https://man.openbsd.org/ssh#L)。首次连接时逐字核对显示的 ED25519 指纹，吻合后再确认。指纹变化或不一致时停止连接，回到 Windows 本机查明原因。登录密码仅在 SSH 提示时输入，不能用 Windows Hello PIN 代替。
+
+```sh
+ssh -o HostKeyAlgorithms=ssh-ed25519 -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11434 windowsuser@192.168.1.20
+```
+
+登录后可运行 `whoami` 核对 Windows 身份，用 `ollama.exe list` 和 `ollama.exe ps` 查看模型。若 Ollama 尚未启动，可在该账号的终端前台运行 `ollama.exe serve`，保持窗口打开。若只需要转发，在上面的 `ssh` 后加 `-NT`，不打开远端命令行。
+
+NAS 的 `127.0.0.1:11435` 经 SSH 转到 Windows 的 `127.0.0.1:11434`。保持会话打开，HeyBox 填 `http://127.0.0.1:11435/v1`。其他能访问 NAS 本机回环的进程也可调用此端口。[ExitOnForwardFailure](https://man.openbsd.org/ssh_config#ExitOnForwardFailure)只检查转发是否成功建立，模型服务仍须按第 4 节单独验证。
+
+#### 断开或撤销
+
+临时断开时，如果在远端前台启动了 Ollama，先按 Ctrl+C 结束它，再在 Windows 命令行输入 `exit`。使用 `-NT` 时在 NAS 按 Ctrl+C。原有 Windows 后台服务仍可运行，重连需重新执行 SSH 命令。
+
+若要撤销新开的访问，先退出会话。**仅对本次新装的组件和新建的规则**，在 Windows 本机管理员 PowerShell 查看状态。若安装在中途失败，部分项目可能尚不存在。
+
+```powershell
+Get-Service -Name sshd -ErrorAction SilentlyContinue
+Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $_.Name -like 'HeyBox-SSH-*' -or $_.Name -eq 'OpenSSH-Server-In-TCP' }
+```
+
+先停服务，确认已停止或尚未安装。保持系统的通用放行规则停用。停服失败时保留所有阻断规则，先在 Windows 本机排查。
+
+```powershell
+Stop-Service -Name sshd -ErrorAction Stop
+Get-Service -Name sshd
+```
+
+确认上述条件后，[移除本次工具创建的规则](https://learn.microsoft.com/powershell/module/netsecurity/remove-netfirewallrule)。最后一项为安装失败时可能保留的临时阻断。如果不再使用本次安装的 OpenSSH Server，可以从「可选功能」卸载。无需删除密钥或用户资料。
+
+```powershell
+$rules = @(
+    'HeyBox-SSH-From-NAS', 'HeyBox-SSH-IPv6', 'HeyBox-SSH-OtherSources',
+    'HeyBox-SSH-OtherDestinations', 'HeyBox-SSH-OtherNetworks', 'HeyBox-SSH-Setup'
+)
+foreach ($name in $rules) {
+    Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
+}
+```
+
+### 直接使用局域网
+
+[Ollama 本地接口默认无需认证](https://docs.ollama.com/api/authentication)。直接绑定私网 IP 会开放整个 Ollama HTTP 接口，包含模型管理操作。HTTP 明文传送问答，**仅在已有访问控制把来源限制为 NAS 时使用**。不要开放到公网。没有这类限制，优先使用上面的隧道。
+
+用 `Check` 列出的 Windows 私网 IPv4 替换下例地址。第一行在一个窗口运行，其余命令在同目录的另一窗口执行。端口 `11435` 只是示例，多实例可能争用同一显卡。
+
+```powershell
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Serve -AllowLan -Address 192.168.1.20 -Port 11435
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Models -AllowLan -Address 192.168.1.20 -Port 11435
+.\scripts\windows\HeyBox-Ollama.ps1 -Action Test -AllowLan -Address 192.168.1.20 -Port 11435 -Model 'qwen3:4b'
+```
+
+脚本只接受 `127.0.0.1`，或同时给出 `-AllowLan` 及本机正在使用的 `10.x.x.x`、`172.16.x.x` 至 `172.31.x.x`、`192.168.x.x` 地址。绑定 IP 不能限制访问者。HeyBox 填 `http://192.168.1.20:11435/v1`。用完在启动服务的窗口按 Ctrl+C。
+
+## 4. 在 HeyBox 完成验证
+
+1. 切到 **AI 模式**，在「智能问答」选择「直连模型」，填写上面对应的服务地址和测试过的完整模型名。地址填到 `/v1` 即可，Ollama 本地服务的 API Key 留空。点击「应用更改」。
+2. 重新打开「智能问答」，点击「检查已保存的模型」。面板仅由 NAS 请求 `GET /v1/models`，核对目录中是否有与保存值完全一致的模型 ID。**这一步不发送问题，不验证推理、显卡使用或音箱出声。** 若目录查询失败，先检查隧道是否仍在、两端端口和 [NAS 出站网络](setup.md#本机与局域网)。
+3. 开启麦克风，说「你好小飞」，听到提示音后再问一句简短的问题。听到正常回答后，可在 Windows 用 `ollama.exe ps` 确认模型的处理器。断开隧道或临时服务后，再复核本地音量指令和点歌。
+
+### 已有 llama.cpp 时
+
+可以复用已加载本地 GGUF 的 [llama-server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)，不必另装 Ollama。用其 `GET /v1/models` 确认模型 `id` 或已配置的 `--alias`，选用支持聊天模板和 `POST /v1/chat/completions` 的模型。若它只监听 Windows 的 `127.0.0.1:8080`，将上面 SSH 命令最右侧的 `11434` 改为 `8080` 即可，HeyBox 仍填 `http://127.0.0.1:11435/v1`。本页脚本使用 Ollama 专用清单与显存接口，仅适用于 Ollama。

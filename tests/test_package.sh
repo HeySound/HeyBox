@@ -26,6 +26,10 @@ url=http://localhost/app/heybox
 request() { curl -fsS --unix-socket "$TRIM_APPDEST/app.sock" -H 'X-Trim-Userid: 1' -H 'X-Trim-Isadmin: true' "$@"; }
 request "$url" > "$work/page"
 grep -q '<title>HeyBox' "$work/page"
+grep -q "HeyBox $(sed -n 's/^version=//p' manifest)" "$work/page"
+grep -q '基础模式' "$work/page"
+grep -q 'AI 模式' "$work/page"
+request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["dialog"] == "off" and cfg["local_asr"] and cfg["local_tts"]'
 request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'

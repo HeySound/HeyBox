@@ -62,6 +62,41 @@ class PanelTest(unittest.TestCase):
                 self.assertNotIn(b"private-marker", body)
                 return json.loads(body) if response.headers.get_content_type() == "application/json" else body
 
+    def test_basic_is_default_and_preserves_service_settings(self):
+        self.assertEqual(self.request("/settings")["settings"]["dialog"], "off")
+        self.request("/save", payload={"dialog": "model", "chat_key": CREDS["chat_key"]})
+        self.request("/save", payload={"dialog": "off"})
+        cfg = self.request("/settings")
+        self.assertIn("chat_key", cfg["saved"])
+        self.assertEqual(cfg["settings"]["dialog"], "off")
+        self.assertFalse(self.request("/state")["running"])
+        self.spawn.assert_not_called()
+
+    def test_model_check_requires_saved_model_and_admin(self):
+        with patch.object(settings.Endpoint, "list_models") as lookup:
+            self.request("/model-check", 400, {})
+            self.request("/save", payload={"dialog": "model"})
+            self.request("/model-check", 403, {}, auth=())
+            self.request("/model-check", 403, {}, headers=())
+            lookup.assert_not_called()
+
+    def test_model_check_reads_saved_catalog_only(self):
+        self.request("/save", payload={"dialog": "model"})
+        with patch.object(settings.Endpoint, "list_models") as lookup, patch.object(settings.Endpoint, "post") as post:
+            for items, matched in [([{"id": settings.DEFAULTS["chat_model"]}], True),
+                                   ([{"id": "private-marker"}], False), ([], False)]:
+                lookup.return_value = json.dumps({"data": items}).encode()
+                self.assertEqual(self.request("/model-check", payload={"chat_model": "private-marker"}),
+                                 {"matched": matched})
+            for body in (b"invalid", b"{}", b'{"data":"private-marker"}'):
+                lookup.return_value = body
+                self.request("/model-check", 400, {})
+            self.request("/save", payload={"dialog": "off"})
+            lookup.reset_mock()
+            self.request("/model-check", 400, {})
+            lookup.assert_not_called()
+            post.assert_not_called()
+
     def test_require_single_admin_identity(self):
         self.assertEqual(self.request("/health", auth=()), b"ok")
         for auth in [(), ADMIN[:1], ADMIN[1:], (ADMIN[0], ("X-Trim-Isadmin", "false")),

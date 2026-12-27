@@ -1,5 +1,5 @@
 """One microphone and one output. Idle audio stays inside this process."""
-from collections import defaultdict, deque
+from collections import deque
 from contextlib import ExitStack
 import io
 import math
@@ -16,13 +16,14 @@ import numpy as np
 import sherpa_onnx
 import webrtcvad
 
+from .devices import device_id, devices
 from .wakewords import WakeWordError, compile_words
 from .volume import Volume
 
+BACKENDS = [ma.Backend.ALSA] if sys.platform.startswith("linux") else None
 RATE = 16000
 FRAME = 320  # 20 ms of mono, signed 16-bit PCM
 OUTPUT_RATE = 48000
-BACKENDS = [ma.Backend.ALSA] if sys.platform.startswith("linux") else None
 
 
 class AudioError(RuntimeError):
@@ -41,22 +42,6 @@ def cue(freq=860):
     t = np.arange(0, 0.095, 1 / RATE)
     tone = np.sin(2 * math.pi * freq * t) * np.hanning(len(t))
     return wav((tone * 7500).astype("<i2").tobytes())
-
-
-def devices():
-    info = ma.Devices(backends=BACKENDS)
-
-    def named(items):
-        names = defaultdict(int)
-        result = {}
-        for item in items:
-            name = item["name"]
-            names[name] += 1
-            suffix = "" if names[name] == 1 else f" ({names[name]})"
-            result[name + suffix] = item["id"]
-        return result
-
-    return {"mic": named(info.get_captures()), "speaker": named(info.get_playbacks())}
 
 
 class Wake:
@@ -243,7 +228,7 @@ def open_devices(stack: ExitStack, config, recorder, player):
         selected = config[name]
         if selected and selected not in available[name]:
             raise AudioError("找不到已选音频设备，请重新选择")
-        return dict(device_id=available[name].get(selected), buffersize_msec=60, backends=BACKENDS)
+        return dict(device_id=device_id(available[name].get(selected)), buffersize_msec=60, backends=BACKENDS)
 
     output_options, input_options = options("speaker"), options("mic")
     output = stack.enter_context(ma.PlaybackDevice(

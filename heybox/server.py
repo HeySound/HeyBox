@@ -244,6 +244,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/ping":
             settings.music(settings.load()).ping()
             return {"ok": True}
+        if route == "/model-check":
+            cfg = settings.load()
+            if cfg["dialog"] != "model":
+                raise PanelError("请先选择并保存直连模型")
+            endpoint = settings.models(cfg).chat
+            try:
+                models = json.loads(endpoint.list_models("对话模型"))["data"]
+                if not isinstance(models, list):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError, RecursionError):
+                raise PanelError("服务未返回兼容的模型列表，请检查基址和 /v1 路径") from None
+            return {"matched": any(isinstance(m, dict) and m.get("id") == endpoint.model for m in models)}
         if route == "/agent-check":
             client = settings.agent(settings.load())
             if client is None:

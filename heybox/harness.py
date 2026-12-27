@@ -2,7 +2,7 @@
 import re
 from time import monotonic
 
-from . import settings
+from . import settings, skills
 from .models import ModelError
 from .music import MusicError
 from .volume import parse_volume
@@ -52,7 +52,7 @@ class SpeakerHarness:
         if adjustment:
             self._volume_until = now + 30
             return self.player.adjust_music(adjustment)
-        phrase = "".join(text.split()).strip("，,。！!？?")
+        phrase = "".join(text.split()).strip("，,。.！!？?")
         if re.fullmatch(r"(?:(?:现在|当前)的?)?(?:音乐的?)?音量是?多少|当前音量", phrase):
             self._volume_until = now + 30
             level = self.player.music_level()
@@ -62,12 +62,15 @@ class SpeakerHarness:
         if phrase in ("结束对话", "重新开始对话", "新对话", "开启新对话"):
             self.reset_dialog()
             return
+        answer = skills.answer(phrase, player=self.player, mode=self.mode, music_ready=self.music is not None)
+        if answer is not None:
+            return answer
         action, query = intent(text)
         if action != "chat":
             self._control(action, query)
             return
         if self.mode == "off":
-            raise ModelError("问答已关闭，请说点歌、播放或音量指令")
+            return skills.GUIDANCE
         if self.agent:
             question = re.sub(r"^问助手[\s，,。：:？！?!]*", "", query.strip())
             if not query.strip().startswith("问助手") or not any(c.isalnum() for c in question):

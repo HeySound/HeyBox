@@ -141,7 +141,7 @@ class AssistantTest(unittest.TestCase):
         self.enterContext(patch.object(assistant, "sleep"))
         self.models = self.enterContext(patch.object(settings, "models")).return_value
         self.music = self.enterContext(patch.object(settings, "music")).return_value
-        self.config = dict(settings.DEFAULTS, music_username="stub")
+        self.config = dict(settings.DEFAULTS, dialog="model", music_username="stub")
         self.player = audio.Player(35)
         self.player.say = Mock()
         self.status = Mock()

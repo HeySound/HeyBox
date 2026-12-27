@@ -75,7 +75,18 @@ def test(folder):
         assert player.music_level() == "20%", player.music_level()
         turn("暂停音乐")
         assert player.paused
+        turn("现在几点了")
+        assert "点" in speak.call_args.args[0], speak.call_args
+        turn("今天星期几")
+        assert "星期" in speak.call_args.args[0], speak.call_args
+        turn("当前播放状态")
+        assert "暂停" in speak.call_args.args[0], speak.call_args
+        turn("为什么天空是蓝色的")
         reply.assert_not_called()
+        assert player.paused
+        box = assistant.Assistant(dict(settings.DEFAULTS, dialog="model"), player, lambda *_: None)
+        reply = stack.enter_context(patch.object(box.models, "reply", return_value="你好，我是小飞。"))
+        speak = stack.enter_context(patch.object(box.models, "speak", wraps=box.models.speak))
         turn("为什么天空是蓝色的")
         reply.assert_called_once_with("为什么天空是蓝色的")
         speak.assert_called_once_with("你好，我是小飞。")

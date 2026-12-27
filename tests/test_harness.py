@@ -147,13 +147,18 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.player.music_level(), "45%")
         self.agent.reply.assert_not_called()
 
-    def test_off_rejects_questions_without_fallback(self):
+    def test_off_speaks_guidance_without_sending_the_question(self):
         speaker = self.speaker("off")
-        for phrase in ["天气怎么样", "问助手，天气怎么样", "再小一点", "怎么取消静音"]:
-            with self.assertRaises(ModelError):
+        phrases = ["天气怎么样", "问助手，天气怎么样", "再小一点", "怎么取消静音"]
+        with patch.object(self.player, "say") as say:
+            for phrase in phrases:
                 speaker.execute(phrase)
+            self.assertEqual(say.call_count, len(phrases))
+        self.assertEqual(self.models.speak.call_count, len(phrases))
+        for phrase, spoken in zip(phrases, self.models.speak.call_args_list):
+            self.assertIn("帮助", spoken.args[0])
+            self.assertNotIn(phrase, spoken.args[0])
         self.models.reply.assert_not_called()
-        self.models.speak.assert_not_called()
         self.agent.reply.assert_not_called()
         self.music.search.assert_not_called()
 

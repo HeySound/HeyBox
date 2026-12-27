@@ -1,7 +1,7 @@
 appname=heybox
-version=0.4.1
+version=0.5.1
 display_name=HeyBox
-desc=接上麦克风和音箱，语音点歌、调节音量和问答。可选接入 OpenClaw。开发测试版。
+desc=唤醒小飞，查时间、点播飞牛音乐、调节音量。基础模式无需大语言模型，AI 模式可接入对话模型或 OpenClaw。开发测试版。
 platform=x86
 os_min_version=1.1.3100
 source=thirdparty

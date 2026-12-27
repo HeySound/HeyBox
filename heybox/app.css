@@ -269,3 +269,10 @@ form .dialog-top{margin:0;position:static;flex:none}
 @media(prefers-color-scheme:dark){.actions .power.stop{color:#ff938c}}
 @media(prefers-reduced-motion:reduce){button:active,.row.open:active{transform:none}}
 @media(forced-colors:active){.tile{color:CanvasText}.primary{color:ButtonText;background:ButtonFace}}
+.modes{display:flex;gap:3px;padding:3px;border-radius:30px}
+.modes button{min-height:37px;flex:1;gap:5px;color:var(--sub);padding:0 16px}
+.modes button[aria-pressed=true]{background:var(--panel);color:var(--accent);box-shadow:var(--shadow);font-weight:650}
+@media(max-width:720px), (pointer:coarse) and (max-height:500px) and (max-width:980px){
+ header{flex-wrap:wrap;row-gap:12px}.modes{order:3;width:100%}.modes button{min-height:44px}
+ .tools #help{min-width:44px}.tools #help span{display:none}
+}

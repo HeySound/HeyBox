@@ -50,8 +50,13 @@ function updateModes() {
   const mode = field("dialog").value;
   $("group-chat").hidden = mode !== "model";
   $("gateway").hidden = mode !== "openclaw";
+  $("modelCheckGroup").hidden = mode !== "model";
+  $("basicHint").hidden = mode !== "off";
+  $("chatHint").hidden = mode === "off";
+  $("basicTab").setAttribute("aria-pressed", String(mode === "off"));
+  $("aiTab").setAttribute("aria-pressed", String(mode !== "off"));
 
-  $("example").textContent = mode === "off" ? "问答已关闭。仍可使用本地点歌和音量控制。" :
+  $("example").textContent = mode === "off" ? "试试“现在几点了”“今天星期几”或“你会做什么”。基础模式不需要大语言模型。" :
     mode === "openclaw" ? "说“问助手，为什么天空是蓝色的？”。每轮重新唤醒并以“问助手”开头。" :
     "例如“为什么天空是蓝色的？”。再次唤醒可追问，说“新对话”可清除本机上下文。";
   for (const key of ["asr","tts"]) {
@@ -183,7 +188,8 @@ function controls() {
   }
   const disabled = !ready || dirty || busy || conflict;
   $("ping").disabled = disabled || !saved?.settings.music_username;
-  $("probe").disabled = disabled;
+  $("probe").disabled = $("modelCheck").disabled = disabled;
+  $("aiTab").disabled = $("basicTab").disabled = !ready || busy || conflict;
   $("undo").disabled = busy;
   $("undo").hidden = $("save").hidden = !dirty;
   $("undo").textContent = conflict ? "重新载入" : "取消";
@@ -212,7 +218,7 @@ function summaries() {
   describe("wakeSheet", c.wake.join(" · ") || "选择唤醒词");
   describe("voiceSheet", (c.local_asr ? "本地识别" : "外部识别") + " · " +
     (c.local_tts ? "本地合成" : "外部合成"));
-  describe("modelSheet", c.dialog === "off" ? "问答已关闭" :
+  describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
     c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
   describe("musicSheet", c.music_username ? "已配置音桥 · OpenSubsonic" : "设置音桥连接", !c.music_username);
   for (const key of ["mic","speaker","network"]) {
@@ -311,18 +317,19 @@ function apply(result) {
   paint();
 }
 async function refreshDevices() {
-  try {
-    const [audio, network] = await Promise.all([api("devices"),api("network")]);
-    available = {...audio,network};
-    devices(readForm());
-    summaries();
-    const missing = !audio.mic.length || !audio.speaker.length;
-    $("deviceInfo").classList.toggle("warning",missing);
-    $("deviceInfo").textContent = missing ? "未检测到完整音频设备，请检查连接或声卡权限" : "唤醒词在本机识别";
-  } catch (e) {
-    $("deviceInfo").textContent = "无法刷新设备，请检查运行环境";
-    $("deviceInfo").classList.add("warning");
-  }
+  const [audio, network] = await Promise.allSettled([api("devices"),api("network")]);
+  const warnings = [];
+  if (audio.status === "fulfilled") {
+    const {mic, speaker} = audio.value;
+    Object.assign(available, {mic, speaker});
+    if (!mic.length || !speaker.length) warnings.push("未检测到完整音频设备，请检查连接或声卡权限");
+  } else warnings.push("无法刷新声卡，请检查运行环境");
+  if (network.status === "fulfilled") available.network = network.value;
+  else warnings.push("无法刷新网络接口");
+  devices(readForm());
+  summaries();
+  $("deviceInfo").classList.toggle("warning", !!warnings.length);
+  $("deviceInfo").textContent = warnings.join("。") || "唤醒词在本机识别";
 }
 async function task(action) {
   if (busy) return;
@@ -344,6 +351,16 @@ function openSheet(sheet) {
   note(dirty ? "应用时也会保存主页上尚未应用的更改。" : "");
   controls();
 }
+function editMode(ai) {
+  openSheet($("modelSheet"));
+  const dialog = field("dialog");
+  if (ai === (dialog.value === "off")) {
+    dialog.value = ai ? "model" : "off";
+    markDirty();
+  }
+}
+$("aiTab").onclick = () => editMode(true);
+$("basicTab").onclick = () => editMode(false);
 function cancelSheet(sheet) {
   if (busy) return;
   for (const [el, value, checked, placeholder] of snapshot.fields) {
@@ -407,6 +424,11 @@ for (const toggle of powers) {
   });
 }
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+$("modelCheck").onclick = () => task(async () => {
+  note("正在检查模型目录…");
+  const answer = await api("model-check", {});
+  note(answer.matched ? "已找到模型，尚未发起对话" : "服务可达，但目录未列出当前模型。请核对模型名。", !answer.matched);
+});
 $("probe").onclick = () => task(async () => { await api("agent-check", {}); note("已找到语音助手，尚未发起对话"); });
 async function sync(force = false) {
   const request = ++generation;

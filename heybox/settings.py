@@ -16,7 +16,7 @@ DEFAULTS = {
     "local_asr": True, "local_tts": True,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
-    "dialog": "model", "agent_url": "http://127.0.0.1:18789/v1",
+    "dialog": "off", "agent_url": "http://127.0.0.1:18789/v1",
     "agent_model": "openclaw/heybox", "agent_key": "",
     "tts_url": "http://127.0.0.1:8091/v1", "tts_model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "tts_key": "", "voice": "vivian",

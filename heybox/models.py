@@ -40,8 +40,8 @@ class Endpoint:
              limit: int = 1 << 20) -> bytes:
         return self._request(label, "POST", route, body, content_type, limit, 60)
 
-    def list_models(self) -> bytes:
-        return self._request("助手目录", "GET", "/models", None, "application/json", 1 << 20, 8)
+    def list_models(self, label="助手目录") -> bytes:
+        return self._request(label, "GET", "/models", None, "application/json", 1 << 20, 8)
 
     def _request(self, label, method, route, body, content_type, limit, timeout):
         # Direct connections neither consult proxy environment variables nor follow redirects.
