@@ -121,8 +121,8 @@ class ClientTests(unittest.TestCase):
         bridge.ping()
         self.assertEqual(bridge.download(Track("1", "song", "artist")), b"synthetic")
         self.assertEqual(self.music.call_args_list, [
-            call("bridge.invalid", None, timeout=8, source_address=("192.0.2.17", 0)),
-            call("bridge.invalid", None, timeout=30, source_address=("192.0.2.17", 0)),
+            call("bridge.invalid", 443, timeout=8, source_address=("192.0.2.17", 0)),
+            call("bridge.invalid", 443, timeout=30, source_address=("192.0.2.17", 0)),
         ])
 
     def test_missing_device_stops_before_connecting(self):
@@ -183,3 +183,79 @@ class ClientTests(unittest.TestCase):
                 self.assertIsNone(client.call_args.kwargs["source_address"])
                 self.assertIsNone(bridge.call_args.kwargs["source_address"])
         self.interfaces.assert_not_called()
+
+    def test_lan_dns_pins_private_ip_per_connection_and_preserves_host(self):
+        with patch("socket.getaddrinfo") as dns, patch("heybox.models.HTTPConnection") as model, \
+                patch("http.client.HTTPConnection") as music:
+            dns.side_effect = [
+                [(socket.AF_INET6, 1, 0, "", ("fd12::6", 8000, 0, 0)),
+                 (socket.AF_INET, 1, 0, "", ("192.168.1.20", 8000))],
+                [(socket.AF_INET, 1, 0, "", ("192.168.1.24", 8000))],
+                [(socket.AF_INET, 1, 0, "", ("10.20.0.4", 14040))],
+            ]
+            model.return_value.getresponse.return_value = response({})
+            music.return_value.getresponse.return_value = response({"subsonic-response": {"status": "ok"}})
+            chat = Endpoint("http://gpu.local:8000/v1", "chat", network="eth0")
+            bridge = Music("http://music.lan:14040", "name", "stub", network="eth0")
+            dns.assert_not_called()
+            chat.list_models()
+            chat.post("对话", "/chat/completions", b"{}", "application/json")
+            bridge.ping()
+            self.assertEqual(dns.call_count, 3)
+            self.assertEqual(model.call_args_list, [
+                call("192.168.1.20", 8000, timeout=8, source_address=("192.0.2.17", 0)),
+                call("192.168.1.24", 8000, timeout=60, source_address=("192.0.2.17", 0)),
+            ])
+            music.assert_called_once_with("10.20.0.4", 14040, timeout=8, source_address=("192.0.2.17", 0))
+            self.assertEqual(model.return_value.request.call_args.args[3]["Host"], "gpu.local:8000")
+            self.assertEqual(music.return_value.request.call_args.args[3]["Host"], "music.lan:14040")
+
+    def test_lan_name_must_resolve_exclusively_to_private_addresses(self):
+        with patch("socket.getaddrinfo") as dns, patch("heybox.models.HTTPConnection") as model, \
+                patch("http.client.HTTPConnection") as music:
+            bot = Endpoint("http://gpu.home.arpa", "chat", "stub")
+            bridge = Music("http://nas", "name", "stub")
+            for ips in [[], ["127.0.0.1"], ["::1"], ["8.8.8.8"], ["192.168.1.10", "8.8.8.8"],
+                        ["::ffff:169.254.169.254"], ["fc01::1", "2001:db8::1"], None]:
+                dns.return_value = [(0, 1, 0, "", (ip, 80)) for ip in ips or []]
+                dns.side_effect = None if ips is not None else socket.gaierror("private details")
+                for connect, error in [(bot.list_models, ModelError), (bridge.ping, MusicError)]:
+                    with self.subTest(ips=ips), self.assertRaises(error) as caught:
+                        connect()
+                    self.assertNotIn("private", str(caught.exception))
+            model.assert_not_called()
+            music.assert_not_called()
+
+    def test_http_literals_and_localhost_skip_name_lookup(self):
+        with patch("socket.getaddrinfo") as dns, patch("heybox.models.HTTPConnection") as model:
+            model.return_value.getresponse.return_value = response({})
+            for host, expected in [("localhost.", "127.0.0.1"), ("127.0.0.42", "127.0.0.42"),
+                                   ("[::1]", "::1"), ("[::ffff:10.0.0.2]", "10.0.0.2"),
+                                   ("[fd12::2]", "fd12::2")]:
+                Endpoint(f"http://{host}/v1", "chat").list_models()
+                self.assertEqual(model.call_args.args, (expected, 80))
+            with self.assertRaisesRegex(ModelError, "自动"):
+                Endpoint("http://[fd12::2]", "chat", network="eth0").list_models()
+            dns.assert_not_called()
+
+    def test_ipv6_default_ports_and_http_host_header(self):
+        for url, host, port in (("http://[::1]", "::1", 80), ("http://[fd12::abc]", "fd12::abc", 80),
+                                ("https://[fd12::abc]", "fd12::abc", 443)):
+            target = network.target(network.service_url(url), "")
+            self.assertEqual((target.host, target.port), (host, port))
+            if port == 80:
+                self.assertEqual(target.headers, {"Host": f"[{host}]"})
+            else:
+                self.assertFalse(target.headers)
+
+    def test_untrusted_or_ambiguous_plain_http_addresses_are_not_accepted(self):
+        for authority in ("0.0.0.0", "169.254.169.254", "192.0.2.1", "100.64.0.1",
+                          "224.0.0.1", "255.255.255.255", "[::]", "[ff02::1]", "[fe80::1]",
+                          "[::ffff:1.1.1.1]", "[::1]suffix", "[fd12::1%en0]", "gpu..local",
+                          "gpu.local.example.com", "gpu.lan:0", "gpu@nas.local", "gpu%2Elocal",
+                          "127.1", "2130706433", "0x7f000001", "010.0.0.1"):
+            with self.subTest(host=authority):
+                with self.assertRaises(ModelError):
+                    Endpoint(f"http://{authority}/v1", "chat")
+                with self.assertRaises(MusicError):
+                    Music(f"http://{authority}", "name", "stub")

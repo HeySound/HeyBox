@@ -2,12 +2,11 @@
 
 import hashlib
 import http.client
-import ipaddress
 import json
 import secrets
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from . import network as outbound
 
@@ -55,31 +54,13 @@ class Music:
     def __init__(self, base_url: str, username: str, password: str, *, network: str = ""):
         self._network = outbound.validate(network)
         try:
-            if (not isinstance(base_url, str) or not base_url.isascii()
-                    or any(ord(c) <= 32 or ord(c) == 127 or c in "?#\\" for c in base_url)):
-                raise ValueError
-            url = urlsplit(base_url)
-            host, port = url.hostname, url.port
-            if (not host or port == 0 or url.username is not None
-                    or "%" in host or url.netloc.endswith(":")):
-                raise ValueError
-            self._connection = http.client.HTTPSConnection
-            if url.scheme == "http":
-                # Use a literal address for plaintext requests, never a DNS answer.
-                addr = ipaddress.ip_address("127.0.0.1" if host == "localhost" else host)
-                if not addr.is_loopback:
-                    raise ValueError
-                host = str(addr)
-                self._connection = http.client.HTTPConnection
-            elif url.scheme != "https":
-                raise ValueError
+            self._url = outbound.service_url(base_url)
         except ValueError:
-            raise MusicError("音桥地址须为本机 HTTP 或 HTTPS，不能包含账号或参数") from None
+            raise MusicError("音桥地址无效。HTTP 仅限本机或局域网，公网须用 HTTPS。请勿附带账号、参数或片段") from None
         if (not isinstance(username, str) or not username.strip()
                 or not isinstance(password, str) or not password):
             raise MusicError("请先配置音桥账号和密码")
-        self._host, self._port = host, port
-        self._prefix = url.path.rstrip("/")
+        self._prefix = self._url.path.rstrip("/")
         self._username, self._password = username.strip(), password
 
     def _post(self, method: str, **params) -> bytes:
@@ -88,18 +69,19 @@ class Music:
         media = method == "stream"
         # http.client neither uses environment proxies nor follows redirects.
         try:
-            address = outbound.source(self._network, self._host)
-        except OSError:
-            raise MusicError("所选网卡暂无可用的 IPv4 地址") from None
+            target = outbound.target(self._url, self._network)
+        except outbound.TargetError as error:
+            raise MusicError(str(error)) from None
+        transport = http.client.HTTPSConnection if self._url.scheme == "https" else http.client.HTTPConnection
         conn = None
         try:
-            conn = self._connection(self._host, self._port, timeout=30 if media else 8,
-                                    source_address=address)
+            conn = transport(target.host, target.port, timeout=30 if media else 8,
+                             source_address=target.source)
             token = hashlib.md5((self._password + salt).encode()).hexdigest()
             data = urlencode(dict(u=self._username, t=token, s=salt, v="1.16.1",
                                   c="HeyBox", f="json", **params))
-            conn.request("POST", f"{self._prefix}/rest/{method}.view", data,
-                         {"Content-Type": "application/x-www-form-urlencoded"})
+            headers = {**target.headers, "Content-Type": "application/x-www-form-urlencoded"}
+            conn.request("POST", f"{self._prefix}/rest/{method}.view", data, headers)
             with conn.getresponse() as response:
                 if response.status != 200:
                     raise MusicError("音桥请求失败，请检查服务地址或协议设置")

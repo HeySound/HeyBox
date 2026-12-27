@@ -5,7 +5,6 @@ from collections import deque
 from contextlib import closing
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
-from ipaddress import ip_address
 from secrets import token_hex
 from threading import Lock, Timer
 from time import monotonic
@@ -27,23 +26,10 @@ class Endpoint:
 
     def __post_init__(self):
         outbound.validate(self.network)
-        url = self.base_url
         try:
-            if (not isinstance(url, str) or not url.isascii()
-                    or any(ord(c) <= 32 or ord(c) == 127 or c in "?#\\" for c in url)):
-                raise ValueError
-            parts = urlsplit(url)
-            host = parts.hostname
-            if (not host or parts.username is not None or "%" in host
-                    or parts.port == 0 or parts.netloc.endswith(":")):
-                raise ValueError
-            if parts.scheme == "http":
-                if host != "localhost" and not ip_address(host).is_loopback:
-                    raise ValueError
-            elif parts.scheme != "https":
-                raise ValueError
+            outbound.service_url(self.base_url)
         except ValueError:
-            raise ModelError("模型地址须为 HTTPS 或本机回环 HTTP，不能带用户信息、查询参数或片段") from None
+            raise ModelError("模型或网关地址无效。HTTP 仅限本机或局域网，公网须用 HTTPS。请勿附带账号、参数或片段") from None
         if not isinstance(self.model, str) or not self.model.strip() or not self.model.isprintable():
             raise ModelError("请检查模型名称")
         if (not isinstance(self.api_key, str) or not self.api_key.isascii()
@@ -60,18 +46,17 @@ class Endpoint:
     def _request(self, label, method, route, body, content_type, limit, timeout):
         # Direct connections neither consult proxy environment variables nor follow redirects.
         url = urlsplit(self.base_url)
-        secure = url.scheme == "https"
-        host = "127.0.0.1" if not secure and url.hostname == "localhost" else url.hostname
-        transport = HTTPSConnection if secure else HTTPConnection
-        headers = {"Content-Type": content_type}
+        transport = HTTPSConnection if url.scheme == "https" else HTTPConnection
+        try:
+            target = outbound.target(url, self.network)
+        except outbound.TargetError as error:
+            raise ModelError(str(error)) from None
+        headers = {**target.headers, "Content-Type": content_type}
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         try:
-            address = outbound.source(self.network, host)
-        except OSError:
-            raise ModelError("所选网卡暂无可用的 IPv4 地址") from None
-        try:
-            with closing(transport(host, url.port, timeout=timeout, source_address=address)) as conn:
+            with closing(transport(target.host, target.port, timeout=timeout,
+                                   source_address=target.source)) as conn:
                 conn.request(method, url.path.rstrip("/") + route, body, headers)
                 with conn.getresponse() as response:
                     if response.status != 200:

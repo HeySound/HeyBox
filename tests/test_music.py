@@ -147,12 +147,12 @@ class MusicTests(unittest.TestCase):
             self.assertNotIn("test-only", str(error.exception))
 
     def test_url_boundaries(self):
-        for url in ("http://nas.test", "http://192.168.1.2", "ftp://localhost",
+        for url in ("http://nas.test", "http://192.169.1.2", "ftp://localhost",
                     "https://test-only@nas.test", "https://nas.test/?token=test-only",
                     "http://localhost:99999", "http://127.0.0.1#test-only",
                     "http://127.0.0.1:", "https://host.test/%20?", "http://127.0.0.1\t/"):
             with self.subTest(url=url), self.assertRaises(MusicError) as error:
                 Music(url, "test", "test-only")
             self.assertNotIn("test-only", str(error.exception))
-        for url in ("http://[::1]:14040", "http://localhost", "https://nas.test"):
+        for url in ("http://192.168.1.2", "http://[::1]:14040", "http://localhost", "https://nas.test"):
             Music(url, "test", "test-only")

@@ -162,7 +162,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 0.4.0</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 0.4.1</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -183,7 +183,7 @@
   </dialog>
   <dialog id="voiceSheet" aria-labelledby="voiceSheetTitle">
     <div class="dialog-top"><h2 id="voiceSheetTitle">识别与合成</h2><button class="round dismiss" type="button" aria-label="关闭识别与合成"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
-    <div class="editor"><p>默认在 NAS 上识别普通话并合成回答。关闭内置选项后可改用本机 GPU 服务或云端接口。</p>
+    <div class="editor"><p>关闭对应的内置选项后，可分别使用 NAS 本机、局域网或云端的语音服务。</p>
       <div id="voiceProviders"></div>
       <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
       <p>外部识别服务会收到唤醒后的指令录音，合成服务会收到待朗读文本。更换地址请重填密钥。</p></div>
@@ -195,10 +195,10 @@
   </dialog>
   <dialog id="modelSheet" aria-labelledby="modelSheetTitle">
     <div class="dialog-top"><h2 id="modelSheetTitle">智能问答</h2><button class="round dismiss" type="button" aria-label="关闭智能问答"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
-    <div class="editor">        <p>点歌和音量由 HeyBox 本地处理。直连模型可用本机 Ollama 或兼容 OpenAI 的服务。</p>
+    <div class="editor">        <p>点歌和音量由 HeyBox 本地处理。直连模型支持 Ollama 和兼容 OpenAI 的接口。</p>
         <label>问答方式
           <select name="dialog">
-            <option value="model">直连模型 · 本机或云端</option>
+            <option value="model">直连模型 · 本机、局域网或云端</option>
             <option value="openclaw">OpenClaw · 独立语音助手</option>
             <option value="off">关闭问答 · 只用本地控制</option>
           </select>
@@ -243,7 +243,7 @@
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span><div><h3>先唤醒小飞</h3><p id="examples"></p></div></div>
   <div class="tip"><span class="tile chat-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 11.5c0 4.5-4.2 8-9.5 8a12 12 0 0 1-3.4-.4L3.7 21l.9-4.4a7 7 0 0 1-2.1-5.1c0-4.5 4.2-8 9.5-8s9.5 3.5 9.5 8Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.3"/></svg></span><div><h3>语音问答</h3><p id="example"></p></div></div>
   <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>连接音桥后说“播放”加歌名，也可以说“下一首”“暂停音乐”“声音小一点”。语音只调整音乐，提示音和回答保持启动音量。</p></div></div>
-  <div class="tip"><span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span><div><h3>设备与网络</h3><p>切换音频设备时播放会短暂停顿。所选网卡为外部 HTTPS 连接指定 IPv4 源地址，实际路由由系统决定。本机回环不受影响。</p></div></div>
+  <div class="tip"><span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span><div><h3>设备与网络</h3><p>切换音频设备时播放会短暂停顿。指定网卡可为局域网和云端服务选择 IPv4 源地址。IPv6 请选自动。127.0.0.1 始终指向 NAS 本机。</p></div></div>
   <p>开启麦克风前请告知在场人员。关闭网页不会停止监听，请用“关闭麦克风”停止。</p>
 </dialog>
 </body>

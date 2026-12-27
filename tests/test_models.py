@@ -120,9 +120,10 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(messages[1:], [{"role": "user", "content": "新问题"}])
 
     def test_bad_configs(self):
-        for url in ["http://localhost:8000/v1", "http://[::1]:11434/v1", "https://example.org/v1"]:
+        for url in ["http://localhost:8000/v1", "http://[::1]:11434/v1",
+                    "http://192.168.1.10/v1", "https://example.org/v1"]:
             Endpoint(url, "x")
-        for url in ["http://192.168.1.10/v1", "http://localhost.example.org",
+        for url in ["http://192.169.1.10/v1", "http://localhost.example.org",
                     "https://user:private@example.org/v1", "http://@localhost",
                     "https://example.org:99999", "https://example.org/v1?private",
                     "https://example.org/#private", "http://localhost/\nprivate",

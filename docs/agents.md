@@ -50,7 +50,7 @@ flowchart TD
 
 1. 准备**独立、受限的语音网关**或能固定助手和权限的受限代理。禁止访问个人工作区、系统命令、文件、浏览器、设备控制、审批及对外发送渠道。还应在操作系统层隔离权限。普通对话无需开通任何工具。
 2. 按 [OpenClaw HTTP 文档](https://docs.openclaw.ai/gateway/openai-http-api)启用 `gateway.http.endpoints.chatCompletions.enabled`，默认关闭。仅在独立实例配置专用助手，例如 ID 为 `heybox`，设置简短中文回答。不要直接粘贴整份配置覆盖已有网关。
-3. 在 HeyBox 的“智能问答”里选 OpenClaw，填写独立网关基址、助手标识、凭据。示例基址 `http://127.0.0.1:18789/v1` 只适用于两个进程在同一网络环境且端口一致的情况。跨机需受信任的 HTTPS。助手标识示例为 `openclaw/heybox`，不接受 `openclaw/default` 和 `openclaw/main`。
+3. 在 HeyBox 的“智能问答”里选 OpenClaw，填写独立网关基址、助手标识、凭据。示例基址 `http://127.0.0.1:18789/v1` 只适用于两个进程在同一网络环境且端口一致的情况。支持[局域网地址](setup.md#本机与局域网)。网关凭据权限较高，跨机建议使用受信任的 HTTPS。助手标识示例为 `openclaw/heybox`，不接受 `openclaw/default` 和 `openclaw/main`。
 4. 应用更改，重新打开“智能问答”，再点“检查已保存的助手”。这一步只请求 `GET /v1/models`。每次问答前也复核目标是否列出。查不到目标、认证失败或接口不可用时停止，不改投其他模型。
 5. 说“你好小飞”，等提示音后说“问助手，天空为什么是蓝的”。追问时重新唤醒并加“问助手”。请求走 `POST /v1/chat/completions`，只传当前用户文本，`stream=false`。成功应答后空闲五分钟、重启麦克风或说“新对话”后使用新的 `user`。这不会删除服务端保存的历史或长期记忆。
 

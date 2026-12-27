@@ -32,11 +32,12 @@ request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)[
 request "$url/network" | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小飞", "小飞小飞"]'
-request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off","wake":["你好小星"]}' >/dev/null
+request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off","wake":["你好小星"],"asr_url":"http://gpu.local:8000/v1","chat_url":"http://192.168.1.20:11434/v1","tts_url":"http://localhost:8091/v1"}' >/dev/null
 ./cmd/main stop
 test ! -e "$TRIM_APPDEST/app.sock"
 ./cmd/main start
-request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["dialog"] == "off"'
+request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["dialog"] == "off"
+assert cfg["asr_url"] == "http://gpu.local:8000/v1" and cfg["chat_url"] == "http://192.168.1.20:11434/v1" and cfg["tts_url"] == "http://localhost:8091/v1"'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小星"]'
 ./cmd/main stop
 echo "HeyBox panel + lifecycle OK"

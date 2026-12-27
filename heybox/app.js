@@ -46,6 +46,7 @@ function addField(parent, title, name, secret = false) {
   parent.prepend(label);
 }
 function updateModes() {
+  for (const key of Object.keys(services)) updateAddress(key);
   const mode = field("dialog").value;
   $("group-chat").hidden = mode !== "model";
   $("gateway").hidden = mode !== "openclaw";
@@ -92,6 +93,36 @@ for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语
 }
 addField($("musicSecret"), "密码", "music_password", true);
 addField($("agentSecret"), "独立网关凭据", "agent_key", true);
+
+const services = {asr:"8000/v1", tts:"8091/v1", chat:"11434/v1", agent:"18789/v1", music:"14040"};
+for (const [key, example] of Object.entries(services)) {
+  const input = field(key + "_url");
+  input.inputMode = "url";
+  input.autocapitalize = "none";
+  input.placeholder = "http://127.0.0.1:" + example;
+  const hint = document.createElement("p");
+  hint.className = "address-hint";
+  hint.id = key + "-hint";
+  input.setAttribute("aria-describedby", hint.id);
+  input.closest("label").after(hint);
+}
+
+function updateAddress(key) {
+  const name = key + "_url", value = field(name).value.trim();
+  const hint = $(key + "-hint");
+  const local = /^http:\/\/(?:localhost\.?|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/]|$)/i.test(value);
+  const plain = /^http:\/\//i.test(value) && !local;
+  hint.classList.toggle("plain", plain);
+  hint.textContent = plain ? "HTTP 不加密。仅在可信局域网使用，带密钥时建议用 HTTPS。" :
+    local ? "当前指向 NAS 本机。局域网示例 http://192.168.1.20:" + services[key] :
+    "可填 NAS 本机、局域网或云端地址。公网须用 HTTPS。";
+  const secret = key === "music" ? "music_password" : key + "_key";
+  if (!saved?.saved.includes(secret) || removed.has(secret)) return;
+  const identity = key === "music" ? "music_username" : key === "agent" ? "agent_model" : null;
+  const changed = value !== saved.settings[name] ||
+    (identity && field(identity).value.trim() !== saved.settings[identity]);
+  field(secret).placeholder = changed ? "旧凭据不会沿用" : "已保存，留空保留";
+}
 
 async function api(route, data) {
   const options = data === undefined ? {} : {
