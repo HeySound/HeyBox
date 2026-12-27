@@ -15,6 +15,8 @@ DEFAULTS = {
     "weather_city": "",
     "mic": "", "speaker": "", "network": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
     "local_asr": True, "local_tts": True,
+    "duplex": True, "aec": True,
+    "stream_asr": False, "stream_chat": False, "stream_tts": False,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
     "dialog": "off", "agent_url": "http://127.0.0.1:18789/v1",
@@ -33,11 +35,22 @@ def agent(config):
 
 
 def models(config):
+    online = config["asr_url"].lower().startswith(("ws://", "wss://"))
+    if online and not (config["duplex"] or config["local_asr"]):
+        raise ValueError("实时识别需要开启全双工语音对话，或改用 HTTP 识别服务")
+
     def endpoint(key):
-        return Endpoint(config[key + "_url"], config[key + "_model"], config[key + "_key"],
+        url = config[key + "_url"]
+        if key == "asr" and online:
+            # Use the same validation, DNS and network selection as HTTP endpoints.
+            url = "http" + url[2:]
+        name = "sherpa-onnx" if key == "asr" and online else config[key + "_model"]
+        return Endpoint(url, name, config[key + "_key"],
                         network=config["network"])
     return Models(endpoint("asr"), endpoint("chat"), endpoint("tts"), config["voice"],
-                  local_asr=config["local_asr"], local_tts=config["local_tts"])
+                  local_asr=config["local_asr"], local_tts=config["local_tts"],
+                  online_asr=online, stream_asr=config["stream_asr"], stream_chat=config["stream_chat"],
+                  stream_tts=config["stream_tts"])
 
 
 def music(config):
@@ -114,6 +127,10 @@ def save(config, *, candidate=False):
         try:
             # A cleared weather setting should still be readable by the 0.5.1 package.
             stored = dict(config)
+            # Default v1 choices need no new keys in 0.6 settings.
+            for key in ("duplex", "aec", "stream_asr", "stream_chat", "stream_tts"):
+                if stored.get(key) == DEFAULTS[key]:
+                    stored.pop(key, None)
             if not stored.get("weather_city"):
                 stored.pop("weather_city", None)
             json.dump(stored, tmp, ensure_ascii=False)

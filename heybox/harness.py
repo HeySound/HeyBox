@@ -2,6 +2,7 @@
 from concurrent.futures import Future
 import re
 from time import monotonic
+from threading import Event
 from typing import NamedTuple
 
 from . import settings, skills, weather
@@ -130,7 +131,9 @@ class SpeakerHarness:
         if self.agent:
             self.agent.reset()
 
-    def handle(self, text):
+    def handle(self, text, *, cancel=None, stream=False):
+        if cancel is not None and cancel.is_set():
+            return
         now = monotonic()
         adjustment = parse_volume(text, followup=now < self._volume_until)
         self._volume_until = 0
@@ -161,7 +164,7 @@ class SpeakerHarness:
             return answer
         action, query = intent(text)
         if action != "chat":
-            self._control(action, query)
+            self._control(action, query, cancel=cancel)
             return
         if self.mode == "off":
             return skills.GUIDANCE
@@ -170,11 +173,19 @@ class SpeakerHarness:
             if not query.strip().startswith("问助手") or not any(c.isalnum() for c in question):
                 raise ModelError("向 OpenClaw 提问时请先说“问助手”")
             self.status("正在询问助手")
-            return self.agent.reply(question)
+            answer = self.agent.reply(question)
+            if cancel is not None and cancel.is_set():
+                self.agent.reset()
+                return
+            return answer
         self.status("正在思考")
+        if stream:
+            return self.models.reply_stream(query, cancel=cancel if cancel is not None else Event())
         return self.models.reply(query)
 
-    def _control(self, action, query):
+    def _control(self, action, query, *, cancel=None):
+        if cancel is not None and cancel.is_set():
+            return
         if action == "stop":
             self.cancel_pending()
             self.player.stop()
@@ -221,6 +232,14 @@ class SpeakerHarness:
                 raise MusicError("本次搜索没有其他曲目")
             tracks = self.tracks
             index = (self.index + (1 if action == "next" else -1)) % len(tracks)
+        if cancel is not None and cancel.is_set():
+            return
         self.status("正在读取歌曲")
-        self.player.play(self.music.download(tracks[index]))
+        if cancel is None:
+            song = self.music.download(tracks[index])
+        else:
+            song = self.music.download(tracks[index], cancel=DownloadCancel(cancel))
+            if cancel.is_set():
+                return
+        self.player.play(song)
         self.tracks, self.index, self.order = tracks, index, order

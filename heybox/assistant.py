@@ -1,10 +1,11 @@
-"""One wake, one command. Suspend music while listening and reading replies."""
+"""Keep music suspended through one or more keyword-interrupted turns."""
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from time import sleep
 
 from . import settings
 from .audio import AudioError, Player, Recorder, Wake, cue, open_devices
+from .duplex import DuplexTurn
 from .harness import SpeakerHarness
 from .models import ModelError
 from .music import MusicError
@@ -70,13 +71,38 @@ class LiveAudio:
         self.assistant = Assistant(config, self.player, status)
         self.wake = Wake(config["wake"])
         self.recorder = Recorder()
-        open_devices(devices, config, self.recorder, self.player)
+        self.echo = None
+        self._open(config, self.recorder)
+
+    def _close_echo(self):
+        if self.echo is not None:
+            self.player.set_echo(None)
+            self.recorder.echo = None
+            self.echo.close()
+            self.echo = None
+
+    def _set_echo(self, config, recorder):
+        self._close_echo()
+        if config.get("duplex") and config.get("aec", True):
+            try:
+                from .echo import EchoCanceller
+                self.echo = EchoCanceller()
+            except (ImportError, OSError):
+                return
+            if self.echo.active:
+                recorder.echo = self.echo
+                self.player.set_echo(self.echo)
+
+    def _open(self, config, recorder):
+        self.devices.callback(self._close_echo)
+        open_devices(self.devices, config, recorder, self.player)
+        self._set_echo(config, recorder)
 
     def _reconnect(self, config):
         # Close even a partially opened pair before attempting the original devices.
         self.devices.close()
         recorder = Recorder()
-        open_devices(self.devices, config, recorder, self.player)
+        self._open(config, recorder)
         recorder.frame()  # A driver may report success without delivering samples.
         self.recorder = recorder
 
@@ -93,7 +119,7 @@ class LiveAudio:
             elif changed - {"autorun", "volume"}:
                 wake.reset()
             assistant = self.assistant
-            if changed - {"autorun", "volume", "wake", "mic", "speaker"}:
+            if changed - {"autorun", "volume", "wake", "mic", "speaker", "duplex", "aec"}:
                 assistant = Assistant(config, self.player, self.status)
         except Exception:
             return False  # Driver and provider exceptions may contain private configuration.
@@ -111,6 +137,8 @@ class LiveAudio:
                     except Exception:
                         raise AudioError("新旧音频设备均不可用，请检查连接和权限") from None
                     return False
+            elif changed.intersection({"duplex", "aec"}):
+                self._set_echo(config, self.recorder)
             if assistant is not self.assistant:
                 # Transfer only after the device switch succeeded. Track IDs are per account.
                 assistant.harness.inherit(
@@ -136,6 +164,16 @@ class LiveAudio:
             self.recorder.flush()
             self.wake.reset()
             self.player.duck = False
+
+    def converse(self, announcement=None):
+        if self.config.get("duplex"):
+            return DuplexTurn(self.assistant, self.recorder, self.wake).run(announcement)
+        if announcement is not None:
+            self.alert(announcement)
+            return ""
+        detail = self.assistant.turn(self.recorder)
+        self.wake.reset()
+        return detail
 
 
 def run(config, status, requests=None):
@@ -167,15 +205,19 @@ def run(config, status, requests=None):
                 message = harness.timers.due()
                 if message:
                     prev = None
-                    session.alert(message)
+                    detail = session.converse(message)
             except (MusicError, ModelError, AudioError) as error:
                 detail, prev = str(error), None
             state = ("音乐已暂停" if player.paused else "正在读取歌曲" if harness.pending is not None
                      else "等待唤醒" if player.song is None else "正在播放音乐")
             state += " · 音乐" + player.music_level()
-            if (state, detail) != prev:
-                status(state, detail)
-                prev = (state, detail)
+            notice = detail
+            if (not notice and session.config.get("duplex") and session.config.get("aec")
+                    and (session.echo is None or not session.echo.active)):
+                notice = "WebRTC 回声消除不可用，正在使用原始输入。请检查运行库或关闭软件回声消除。"
+            if (state, notice) != prev:
+                status(state, notice)
+                prev = (state, notice)
             try:
                 frame = session.recorder.frame()
             except AudioError:
@@ -185,6 +227,5 @@ def run(config, status, requests=None):
             if requests is not None and not requests.empty():
                 continue
             if session.wake.feed(frame):
-                detail = session.assistant.turn(session.recorder)
-                session.wake.reset()
+                detail = session.converse()
                 prev = None

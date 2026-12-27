@@ -159,6 +159,30 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(reply.call_count, 1)
         self.assertFalse(self.worker.testing_chat.locked())
 
+    def test_dialogue_test_uses_selected_streaming_protocol(self):
+        cfg = self.request("/save", payload={"dialog": "model", "stream_chat": True})
+        with patch.object(settings.Models, "reply_stream", side_effect=[["记住了"], ["栗", "子"]]) as reply:
+            result = self.request("/model-dialogue", payload={"revision": cfg["revision"]})
+        self.assertTrue(result["matched"])
+        self.assertEqual(reply.call_count, 2)
+
+    def test_v1_defaults_rollback_and_websocket_selection(self):
+        cfg = self.request("/save", payload={"local_asr": False, "asr_key": CREDS["asr_key"]})
+        self.assertTrue(cfg["settings"]["duplex"] and cfg["settings"]["aec"])
+        self.assertNotIn("duplex", json.loads(settings.path().read_text()))
+        for url in ("ws://example.com/", "ws://localhost:8080/?token=x", "ws://u@localhost/"):
+            self.request("/save", 400, {"asr_url": url})
+        self.request("/save", 400, {"chat_url": "ws://localhost:6006"})
+        cfg = self.request("/save", payload={"asr_url": "ws://gpu.local:6006/"})
+        self.assertNotIn("asr_key", cfg["saved"])
+        models = settings.models(settings.load())
+        self.assertTrue(models.online_asr)
+        self.assertEqual(models.asr.base_url, "http://gpu.local:6006/")
+        self.request("/save", 400, {"duplex": False})
+        cfg = self.request("/save", payload={"duplex": False, "local_asr": True})
+        self.assertFalse(cfg["settings"]["duplex"])
+        self.assertFalse(settings.load()["duplex"])
+
     def test_require_single_admin_identity(self):
         self.assertEqual(self.request("/health", auth=()), b"ok")
         for auth in [(), ADMIN[:1], ADMIN[1:], (ADMIN[0], ("X-Trim-Isadmin", "false")),

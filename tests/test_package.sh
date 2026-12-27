@@ -11,6 +11,10 @@ mkdir -p "$TRIM_APPDEST/vendor" "$TRIM_APPDEST/models/kws"
 cp -R app/vendor/pypinyin "$TRIM_APPDEST/vendor/"
 cp app/models/kws/tokens.txt "$TRIM_APPDEST/models/kws/"
 test -s app/vendor/pypinyin-*.dist-info/licenses/LICENSE.txt
+test -s app/vendor/pywebrtc_audio-*.dist-info/licenses/NOTICE
+test -s app/vendor/websockets-*.dist-info/licenses/LICENSE
+test -s app/notices/onnxruntime-ThirdPartyNotices.txt
+test -s app/notices/pywebrtc-components.txt
 test -s "$TRIM_APPDEST/heybox/hermes-satellite-LICENSE.txt"
 test -s "$TRIM_APPDEST/heybox/LICENSE.ios27.txt"
 test -s "$TRIM_APPDEST/heybox/cities.txt"
@@ -32,6 +36,8 @@ grep -q "HeyBox $(sed -n 's/^version=//p' manifest)" "$work/page"
 grep -q '基础模式' "$work/page"
 grep -q 'AI 模式' "$work/page"
 grep -q '天气预报' "$work/page"
+grep -q '全双工语音对话' "$work/page"
+request "$url/settings" | python3 -c 'import json,sys; c=json.load(sys.stdin)["settings"]; assert c["duplex"] and c["aec"] and not any(c["stream_"+k] for k in ("asr","chat","tts"))'
 request "$url/settings" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["settings"]["weather_city"] and "广州" in d["cities"]'
 request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["dialog"] == "off" and cfg["local_asr"] and cfg["local_tts"]'
 request "$url/app.css" >/dev/null

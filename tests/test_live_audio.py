@@ -294,6 +294,7 @@ class LiveAudioTest(unittest.TestCase):
         self.assertIsNone(harness.pending)
 
     def test_command_in_progress_finishes_before_reload(self):
+        self.config["duplex"] = False
         requests = SimpleQueue()
         ack = Mock()
         recorder, wake = Mock(), Mock()

@@ -61,14 +61,19 @@ class Worker:
                 if cfg["dialog"] != "model":
                     raise PanelError("请先选择并保存直连模型")
                 client = settings.models(cfg)
+            def ask(prompt):
+                if cfg["duplex"] and cfg["stream_chat"]:
+                    return "".join(client.reply_stream(prompt, cancel=threading.Event()))
+                return client.reply(prompt)
+
             try:
                 started = monotonic()
-                client.reply("我给小猫起名叫栗子。请只回答“记住了”。")
+                ask("我给小猫起名叫栗子。请只回答“记住了”。")
                 first = monotonic()
                 with self.lock:
                     if payload["revision"] != self.revision:
                         raise PanelError("设置已更改，已取消追问")
-                answer = client.reply("我给小猫起了什么名字？只回答名字。")
+                answer = ask("我给小猫起了什么名字？只回答名字。")
                 return {"matched": answer.rstrip("。！.!") == "栗子",
                         "first_ms": round((first - started) * 1000),
                         "followup_ms": round((monotonic() - first) * 1000)}

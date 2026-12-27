@@ -41,4 +41,4 @@
 
 运行 `python3 -B -m unittest discover -q`。在开发机备好模型、macOS Tingting 和 ffmpeg 后，运行 `python3 -B -m tests.speech_smoke` 检查合成普通话。用 `tests/bridge/run.sh /path/to/fn-music-bridge` 对固定版本的音桥服务做协议回环。测试后端返回模拟曲库和静音 WAV，无需真实账号和音频。
 
-构建命令为 `./scripts/build.sh`，再运行 `./tests/test_package.sh` 和 `./tests/test_lifecycle.sh`。本分支沿用原开发包版本，合入后由主线统一定版重建。未签名包只作本地调试。飞牛应用中心的安装与升级、网关权限、真实音桥账号、麦克风回声和音箱输出按[实机验收清单](setup.md)另行核验。
+构建命令为 `./scripts/build.sh`，再运行 `./tests/test_package.sh` 和 `./tests/test_lifecycle.sh`。未签名包只作本地调试。飞牛应用中心的安装与升级、网关权限、真实音桥账号、麦克风回声和音箱输出按[实机验收清单](setup.md)另行核验。

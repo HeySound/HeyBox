@@ -1,8 +1,10 @@
-# HeyBox 开发包依赖与来源
+# HeyBox 安装包依赖与来源
 
-本清单对应 x86_64 Linux、CPython 3.12 和 `requirements-linux.lock`。开发包仅供本地验证，不含开发者签名、API 密钥、用户录音、曲库或聊天大模型权重。
+本清单对应 x86_64 Linux、CPython 3.12 和 `requirements-linux.lock`。GitHub 提供的完整打包工程不含飞牛开发者签名、API 密钥、用户录音、曲库或聊天大模型权重。
 
-## 重建开发包
+## 重建安装包
+
+已有[完整工程](local-build.md)时可直接本机打包。若从源码重建，按下文准备工具和依赖。
 
 在仓库根目录使用 Python 3.12、[uv](https://docs.astral.sh/uv/) 和[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)。当前构建环境使用 uv 0.11.32、fnpack 1.3.4。后者可用 `fnpack --help` 查看版本。
 
@@ -35,6 +37,8 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 | [pypinyin](https://github.com/mozillazg/python-pinyin) 0.56.0 | 本地将自定义中文唤醒词转换成带调声母和韵母序列 | MIT，附 `pypinyin-0.56.0.dist-info/licenses/LICENSE.txt` |
 | [miniaudio](https://github.com/irmen/pyminiaudio) 1.73 | 录音、解码、输出 | MIT，随附 LICENSE 包含 Python 绑定、miniaudio 与 stb_vorbis 署名 |
 | [webrtcvad-wheels](https://github.com/daanzu/py-webrtcvad-wheels/blob/master/LICENSE) 2.0.14.post1 | 语音活动检测 | 包装代码 MIT，WebRTC 部分附三条款 BSD 声明 |
+| [pywebrtc-audio](https://github.com/strands-labs/pywebrtc-audio) 0.2.0 | WebRTC 音频处理与回声消除 | Apache-2.0，保留轮子内的 LICENSE 和 NOTICE。原生依赖声明见随包 notices 目录 |
+| [websockets](https://github.com/python-websockets/websockets) 16.0 | 外接实时识别 | BSD-3-Clause，保留轮子内的 LICENSE |
 | [NumPy](https://github.com/numpy/numpy) 2.2.6 | 样本数组处理 | BSD，保留 `numpy-2.2.6.dist-info/LICENSE.txt` 内的第三方说明及子目录许可 |
 | [CFFI](https://pypi.org/project/cffi/2.1.1/) 2.1.1、[pycparser](https://pypi.org/project/pycparser/3.12/) 3.12 | miniaudio 依赖 | 轮子分别声明 MIT-0、BSD-3-Clause，保留两者的 `dist-info/licenses/LICENSE` |
 
@@ -44,12 +48,38 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 
 [AISHELL-3 VITS](https://huggingface.co/csukuangfj/icefall-tts-aishell3-vits-low-2024-04-06/blob/57345c004e13ed640e408c4c29ab56187b18f065/README.md) 的[官方包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2) SHA-256 为 `ab468db3a3308cdd861495e0db2f25d79418a0c00639f74944c7cdf5dd8c6ec1`。模型卡标注 Apache-2.0，打包的 model.onnx 与上游 exp/vits-epoch-960.onnx 的 SHA-256 相同。保留 model、lexicon、tokens、speakers 和 phone、date、number 三份 FST，放到 `app/models/tts/`。使用说话人编号 21。
 
-## 发布前仍须核对
+## 轮子中的原生库
 
-- sherpa 轮子含 `libonnxruntime.so` 和 `sherpa_onnx.libs/libasound-*.so*`。尚未逐一匹配实际构建版本与 [ONNX Runtime 许可](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)、[第三方声明](https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt)、[ALSA 许可](https://github.com/alsa-project/alsa-lib/blob/master/COPYING)。公开分发前核对并补齐实际版本的第三方声明和所需源码或获取方式。
-- NumPy 的 Linux 轮子含 OpenBLAS、LAPACK、libgfortran 与 libquadmath。随附文件列明 GCC 运行库例外、LGPL 等条款，须对照实际打包的共享库复核再分发条件。以上是文件盘点，尚未完成发布许可审核。
+[第三方声明索引](notices/README.txt)列出安装路径、源包名称、哈希、许可全文位置与上游构建方式。构建脚本把整个 `docs/notices/` 放到 `app/notices/`。下面的核对仅适用于本版锁定的 Linux x86_64 轮子。
+
+| 轮子中的库 | 版本与核对依据 | 随包声明 |
+| --- | --- | --- |
+| ONNX Runtime | [sherpa-onnx 2.0.4 构建配置](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/cmake/onnxruntime-linux-x86_64.cmake) 指向 1.28.2。实际 `libonnxruntime.so` 与该 ZIP 内的库 SHA-256 一致 | [MIT 许可](notices/onnxruntime-LICENSE.txt)与[第三方声明](notices/onnxruntime-ThirdPartyNotices.txt)来自 [Microsoft v1.28.2](https://github.com/microsoft/onnxruntime/tree/v1.28.2) |
+| Eigen | [ONNX Runtime 固定的提交](https://github.com/microsoft/onnxruntime/blob/v1.28.2/cmake/deps.txt#L24)及[补丁](https://github.com/microsoft/onnxruntime/blob/v1.28.2/cmake/external/eigen.cmake) | MPL 2.0 全文见 ONNX Runtime 第三方声明，源码和补丁链接见[声明索引](notices/README.txt) |
+| ALSA Library | [Linux 轮子构建流程](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/.github/workflows/build-wheels-linux.yaml#L88-L95) 使用 [alsa-lib v1.2.12](https://github.com/alsa-project/alsa-lib/tree/v1.2.12)，与库内版本一致 | [LGPL 2.1](notices/LGPL-2.1.txt)，另提供源码 |
+| sherpa-onnx 其他组件 | 按 [v2.0.4 CMake 配置](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/cmake)选择对应版本 | [pybind11、JSON、OpenFst 等](notices/sherpa-onnx-components.txt)与 [Kaldi 相关声明](notices/kaldi-LICENSE.txt) |
+| OpenBLAS 及 LAPACK | [NumPy 2.2.6](https://github.com/numpy/numpy/blob/v2.2.6/requirements/ci_requirements.txt) 固定 [scipy-openblas64 0.3.29.0.0](https://pypi.org/project/scipy-openblas64/0.3.29.0.0/)，其 Linux 库与实际打包库的 ELF Build ID 一致 | NumPy 许可文件内的 OpenBLAS 和 LAPACK 条款 |
+| libgfortran 与 libquadmath | 与 [CentOS 7.9.2009](https://vault.centos.org/7.9.2009/os/x86_64/Packages/) 的 `libgfortran5-8.3.1-2.1.1.el7` 及 `libquadmath-4.8.5-44.el7` 逐一比对，ELF Build ID 和改名前的文件哈希前缀均匹配 | NumPy 许可文件内的 GPL 3、GCC 运行库例外 3.1 及 libquadmath 声明，另附 LGPL 2.1 和两个源码包 |
+| libffi | [CFFI 2.1.1](https://github.com/python-cffi/cffi/blob/v2.1.1/.github/workflows/ci.yaml#L167-L180) 静态链接 libffi 3.4.6 | [MIT 许可](notices/libffi-LICENSE.txt) |
+
+## 提供对应源码
+
+发布 Linux 完整工程或安装包时，将下列命令准备的三个源包作为独立附件，与安装包放在同一下载位置，向获得安装包的人提供同等下载权限。保留原文件名和内容。源码约 207 MiB，安装、运行 HeyBox 均无需下载。以离线介质交付时一同提供这三个文件。保留 LGPL 库的替换能力以及修改和调试权利。
+
+```sh
+# 放在安装包和仓库之外。已有同名文件只做校验，不覆盖。
+python3.12 scripts/prepare_notice_sources.py --output ../heybox-sources
+
+# 在发布前或取得附件后离线复核
+python3.12 scripts/prepare_notice_sources.py --output ../heybox-sources --verify
+```
+
+脚本按文件大小和 SHA-256 复核。两个 CentOS 源码 RPM 的校验值来自[原仓库元数据](https://vault.centos.org/7.9.2009/os/Source/repodata/repomd.xml)，包含源码、构建说明与补丁。升级任何轮子时重新比对实际库和附件，不沿用旧版本的检查结论。
+
+## 外部依赖与发布检查
+
 - 飞牛 Python 3.12 运行时、声卡与设备权限、[音桥](https://github.com/qianlipp/fn-music-bridge)及飞牛音乐由 NAS 单独提供。对话端点和可选的外部语音端点单独部署或配置，推理框架、模型权重及云服务的许可和数据处理条款各自核对。打包过程不连接这些服务。
-- 在目标 fnOS 上验证动态加载、麦克风与扬声器、安装升级和停启。正式包另外完成[开发者签名](https://developer.fnnas.com/docs/quick-started/app-signing/)，调试包不能直接上架。
+- 在目标 fnOS 上验证动态加载、麦克风与扬声器、安装升级和停启。如需提交飞牛应用中心，另行完成[开发者签名](https://developer.fnnas.com/docs/quick-started/app-signing/)，调试包不能直接上架。
 
 ## 可选天气服务与城市数据
 

@@ -217,6 +217,7 @@ class AssistantTest(unittest.TestCase):
         self.assertFalse(self.player.duck)
 
     def test_wake_then_chat_during_playback(self):
+        self.config["duplex"] = False
         self.player.play(audio.cue())
         song = self.player.song
         self.models.transcribe.return_value = "什么是声波？"

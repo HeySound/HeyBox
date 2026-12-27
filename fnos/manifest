@@ -1,7 +1,7 @@
 appname=heybox
-version=0.6.0
+version=1.0.0
 display_name=HeyBox
-desc=唤醒小飞，查时间、点播飞牛音乐、调节音量。基础模式无需大语言模型，AI 模式可接入对话模型或 OpenClaw。开发测试版。
+desc=飞牛 NAS 中文智能音箱，支持全双工语音对话、唤醒词打断、飞牛音乐和音量控制。基础模式无需大模型，AI 模式支持本机、局域网、云端模型或独立 OpenClaw。
 platform=x86
 os_min_version=1.1.3100
 source=thirdparty

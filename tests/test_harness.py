@@ -1,5 +1,6 @@
 """Speech routing and real PCM decoding in memory. Never open a device or a network."""
 import unittest
+from threading import Event
 from unittest.mock import Mock, call, patch
 
 import numpy as np
@@ -35,6 +36,30 @@ class HarnessTest(unittest.TestCase):
             self.models.reply.assert_called_with(question)
         self.music.search.assert_not_called()
         self.assertEqual(harness.intent("放一下测试歌曲"), ("play", "测试歌曲"))
+
+    def test_streaming_still_prioritizes_local_actions(self):
+        box = self.speaker("model").harness
+        cancel = Event()
+        box.handle("音乐静音", cancel=cancel, stream=True)
+        self.assertEqual(self.player.music_level(), "已静音")
+        self.models.reply_stream.assert_not_called()
+        question = "为什么天空是蓝色的"
+        self.models.reply_stream.return_value = iter(["清晨。", "傍晚。"])
+        self.assertEqual(list(box.handle(question, stream=True, cancel=cancel)), ["清晨。", "傍晚。"])
+        self.models.reply_stream.assert_called_once_with(question, cancel=cancel)
+        self.models.reply.assert_not_called()
+        cancel.set()
+        box.handle("取消静音", cancel=cancel, stream=True)
+        self.assertEqual(self.player.music_level(), "已静音")
+
+    def test_interrupted_music_search_does_not_replace_queue(self):
+        box = self.speaker("model").harness
+        token = Event()
+        box.tracks = ["old"]
+        self.music.search.side_effect = lambda _: token.set() or ["late"]
+        box.handle("播放测试歌曲", cancel=token, stream=True)
+        self.assertEqual(box.tracks, ["old"])
+        self.music.download.assert_not_called()
 
     def test_music_gain_mute_and_pause_keep_decoder_position(self):
         speaker = self.speaker("off")

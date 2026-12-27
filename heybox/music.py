@@ -21,14 +21,15 @@ class MusicError(RuntimeError):
 
 class DownloadCancel:
     """One per queued track. Never interrupt another request on the same Music client."""
-    def __init__(self):
+    def __init__(self, turn=None):
+        self._turn = turn
         self._lock = threading.RLock()
         self._cancelled = False
         self._socket = None
 
     def check(self):
         with self._lock:
-            if self._cancelled:
+            if self._cancelled or (self._turn is not None and self._turn.is_set()):
                 raise MusicError("已取消读取歌曲")
 
     def attach(self, sock):

@@ -23,6 +23,7 @@ from .volume import Volume
 BACKENDS = [ma.Backend.ALSA] if sys.platform.startswith("linux") else None
 RATE = 16000
 FRAME = 320  # 20 ms of mono, signed 16-bit PCM
+MAX_FRAMES = 15 * RATE // FRAME
 OUTPUT_RATE = 48000
 
 
@@ -90,6 +91,7 @@ class Recorder:
     def __init__(self):
         self.q = queue.Queue(maxsize=60)
         self.pending = bytearray()
+        self.echo = None
 
     def capture(self):
         while True:
@@ -115,29 +117,41 @@ class Recorder:
                 raise AudioError("麦克风没有返回音频，请检查连接") from None
         frame = bytes(self.pending[:FRAME * 2])
         del self.pending[:FRAME * 2]
-        return frame
+        return self.echo.process(frame) if self.echo is not None else frame
 
-    def utterance(self):
+    def speech_frames(self):
+        """After wake only. Wait for real speech before exposing the pre-roll."""
         vad = webrtcvad.Vad(2)
         lead, chunks = deque(maxlen=15), []
+        started = False
         voiced = quiet = 0
-        for index in range(750):
+        for index in range(MAX_FRAMES):
             frame = self.frame()
             speech = vad.is_speech(frame, RATE)
-            if not chunks:
+            if not started:
                 lead.append(frame)
                 voiced = voiced + 1 if speech else 0
                 if voiced >= 3:
                     chunks.extend(lead)
+                    started = True
                 elif index >= 249:
-                    return None
+                    return
             else:
-                chunks.append(frame)
                 voiced += int(speech)
                 quiet = 0 if speech else quiet + 1
+                if chunks:
+                    chunks.append(frame)
+                    if voiced >= 8:
+                        yield from chunks
+                        chunks.clear()
+                else:
+                    yield frame
                 if quiet >= 36:
-                    break
-        return wav(b"".join(chunks)) if voiced >= 8 else None
+                    return
+
+    def utterance(self):
+        pcm = b"".join(self.speech_frames())
+        return wav(pcm) if pcm else None
 
 
 class Player:
@@ -151,6 +165,7 @@ class Player:
         self.song = self.prompt = None
         self.finished = threading.Event()
         self.error = None
+        self.echo = None
 
     @staticmethod
     def decode(data):
@@ -187,14 +202,24 @@ class Player:
             volume = self.music_volume
             return "已静音" if volume.muted else f"{volume.level}%"
 
-    def say(self, data):
-        source = self.decode(data)
+    def set_echo(self, echo):
+        with self.lock:
+            self.echo = echo
+
+    def start_prompt(self, source):
         with self.lock:
             self.done.clear()
             self.prompt = source
+
+    def interrupt(self):
+        with self.lock:
+            self.prompt = None
+            self.done.set()
+
+    def say(self, data):
+        self.start_prompt(self.decode(data))
         if not self.done.wait(timeout=3 if len(data) < 8000 else 120):
-            with self.lock:
-                self.prompt = None
+            self.interrupt()
             raise AudioError("音箱输出超时")
 
     def playback(self, ready=None):
@@ -223,7 +248,11 @@ class Player:
                 pcm = (np.frombuffer(chunk, dtype="<i2") * gain).astype("<i2").tobytes()
             else:
                 pcm = bytes(count * 4)
-            count = yield pcm.ljust(count * 4, b"\0")
+            output = pcm.ljust(count * 4, b"\0")
+            with self.lock:
+                if self.echo is not None:
+                    self.echo.render(output)
+            count = yield output
 
 
 def open_devices(stack: ExitStack, config, recorder, player):

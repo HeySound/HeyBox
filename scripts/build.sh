@@ -55,7 +55,8 @@ package_files = {
     *(f"cmd/{op}_{stage}" for op in ("install", "upgrade", "config", "uninstall")
       for stage in ("init", "callback")),
 }
-for root, dest in [(Path("fnos"), pkg), (Path("heybox"), pkg / "app/heybox")]:
+for root, dest in [(Path("fnos"), pkg), (Path("heybox"), pkg / "app/heybox"),
+                   (Path("docs/notices"), pkg / "app/notices")]:
     if root.is_symlink() or not root.is_dir():
         raise SystemExit(f"无效源码目录 {root}")
     for src in sorted(root.rglob("*")):

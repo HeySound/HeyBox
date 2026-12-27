@@ -44,9 +44,9 @@ flowchart TD
 | [hermes-satellite](https://github.com/duaneoca/hermes-satellite/blob/c97cf5b479c872c908a9f4e60d78b901fe24a5db/src/hermes_satellite/core/pipeline.py#L181-L338) · MIT | 常驻进程把唤醒、识别、Hermes 对话、朗读分开 | 移植了[回答清理](https://github.com/duaneoca/hermes-satellite/blob/c97cf5b479c872c908a9f4e60d78b901fe24a5db/src/hermes_satellite/core/speech_text.py)并适配中文、思考标签及播报长度，保留[完整许可](../heybox/hermes-satellite-LICENSE.txt)。语音前端沿用本机中文模型 |
 | [openclaw-pi-voice-node](https://github.com/afalk42/openclaw-pi-voice-node/blob/6769a4f8f43261f6320856b03258ecd03734c776/voice-pipeline.py#L246-L441) · MIT | USB 麦克风、关键词、云识别、OpenClaw HTTP 和语音合成 | 参考分段连接方式。自行实现 [HTTP 适配器](../heybox/agent.py)，让语音会话定期轮换 |
 | [wyoming-openclaw](https://github.com/vglafirov/wyoming-openclaw/blob/995fedc79e54f6ecdc2e95a2b4f138f7e9507c4c/wyoming_openclaw.py#L115-L150) · MIT | 在 Home Assistant Assist 与 OpenClaw 之间传递问题和会话 | 参考会话字段。NAS 直连硬件无需再部署 HA 或 Wyoming |
-| [hermes-voice](https://github.com/handnewb/hermes-voice/blob/ce64c08cf38de24c7685069f81e73039926f6715/src/hermes_voice/loops.py#L292-L470) · Apache-2.0 | 唤醒、连续对话、播报打断和回声管理 | 后续验证回声消除与打断的参考，当前每轮重新唤醒 |
+| [hermes-voice](https://github.com/handnewb/hermes-voice/blob/ce64c08cf38de24c7685069f81e73039926f6715/src/hermes_voice/loops.py#L292-L470) · Apache-2.0 | 唤醒、连续对话、播报打断和回声管理 | 回声消除与打断的参考，当前每轮重新唤醒 |
 | [Kiwi Voice](https://github.com/ekleziast/kiwi-voice/blob/1da13fdaccb99ad32b72fc0d6cb5619953a5b468/kiwi/openclaw_ws.py#L1330-L1355) · MIT | 通过 WebSocket 发送聊天事件，支持说话人识别和语音交互 | 保持单次 HTTP 请求，不把语音当作管理员确认 |
-| [openclaw-assistant-ui](https://github.com/LeiShi/openclaw-assistant-ui/blob/a9141136228cee25dae0429757c93ede0fbcd6d9/src/openclaw_ui/agent/client.py) · BSD-2-Clause | 以流式事件连接 OpenClaw 与语音交互界面 | 后续降低首句延迟的参考，本版等完整回答后合成 |
+| [openclaw-assistant-ui](https://github.com/LeiShi/openclaw-assistant-ui/blob/a9141136228cee25dae0429757c93ede0fbcd6d9/src/openclaw_ui/agent/client.py) · BSD-2-Clause | 以流式事件连接 OpenClaw 与语音交互界面 | OpenClaw 接入仍等完整回答，直连模型可用 SSE |
 
 ## 可选的 OpenClaw 接入
 

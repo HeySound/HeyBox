@@ -46,6 +46,13 @@ function addField(parent, title, name, secret = false) {
   parent.prepend(label);
 }
 function updateModes() {
+  const duplex = field("duplex").checked;
+  $("aecChoice").hidden = !duplex;
+  $("compatHint").hidden = duplex;
+  for (const key of ["asr","tts","chat"]) $("stream-" + key).hidden = !duplex;
+  const online = /^wss?:\/\//i.test(field("asr_url").value.trim());
+  if (online) $("stream-asr").hidden = true;
+  field("asr_model").closest("label").hidden = online;
   for (const key of Object.keys(services)) updateAddress(key);
   const mode = field("dialog").value;
   $("group-chat").hidden = mode !== "model";
@@ -93,6 +100,23 @@ for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语
     group.append(label);
   }
   apiFields.append(pair);
+  const option = document.createElement("label");
+  option.id = "stream-" + key;
+  option.className = "check";
+  const stream = document.createElement("input");
+  stream.type = "checkbox";
+  stream.name = "stream_" + key;
+  option.append(stream, {
+    chat:"流式回答 · 需支持 SSE",
+    asr:"整句上传，分段返回转写 · SSE",
+    tts:"流式语音 · 24 kHz 单声道 PCM16"
+  }[key]);
+  apiFields.append(option);
+  if (key === "asr") {
+    const tip = document.createElement("p");
+    tip.textContent = "实时识别可填写 sherpa-onnx 在线服务的 ws:// 或 wss:// 地址。此时由服务端选择模型，唤醒后边录边传。";
+    apiFields.append(tip);
+  }
   group.append(apiFields);
   $(key === "chat" ? "providers" : "voiceProviders").append(group);
 }
@@ -115,10 +139,13 @@ for (const [key, example] of Object.entries(services)) {
 function updateAddress(key) {
   const name = key + "_url", value = field(name).value.trim();
   const hint = $(key + "-hint");
-  const local = /^http:\/\/(?:localhost\.?|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/]|$)/i.test(value);
-  const plain = /^http:\/\//i.test(value) && !local;
+  const local = /^(?:http|ws):\/\/(?:localhost\.?|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/]|$)/i.test(value);
+  const plain = /^(?:http|ws):\/\//i.test(value) && !local;
   hint.classList.toggle("plain", plain);
-  hint.textContent = plain ? "HTTP 不加密。仅在可信局域网使用，带密钥时建议用 HTTPS。" :
+  hint.textContent = key === "asr" && /^wss?:\/\//i.test(value) ?
+    (!field("duplex").checked ? "请先开启全双工语音对话。" :
+     plain ? "WS 不加密。仅在可信局域网使用，带密钥时建议用 WSS。" : "实时识别 · sherpa-onnx WebSocket") :
+    plain ? "HTTP 不加密。仅在可信局域网使用，带密钥时建议用 HTTPS。" :
     local ? "当前指向 NAS 本机。局域网示例 http://192.168.1.20:" + services[key] :
     "可填 NAS 本机、局域网或云端地址。公网须用 HTTPS。";
   const secret = key === "music" ? "music_password" : key + "_key";
@@ -218,7 +245,7 @@ function controls() {
 function summaries() {
   const c = readForm();
   describe("wakeSheet", c.wake.join(" · ") || "选择唤醒词");
-  describe("voiceSheet", (c.local_asr ? "本地识别" : "外部识别") + " · " +
+  describe("voiceSheet", (c.duplex ? "全双工 · " : "") + (c.local_asr ? "本地识别" : "外部识别") + " · " +
     (c.local_tts ? "本地合成" : "外部合成"));
   describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
     c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
@@ -264,7 +291,7 @@ function paint() {
     !running || listening ? "说" + spoken + "唤醒" :
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
-    starting ? "正在连接麦克风和音箱" : "完成后将恢复监听";
+    starting ? "正在连接麦克风和音箱" : saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
   $("examples").textContent = "说" + spoken + "，听到提示音后再说指令。每次操作都要重新唤醒。";
   $("detail").textContent = current.detail || "";
   $("detail").hidden = !current.detail;

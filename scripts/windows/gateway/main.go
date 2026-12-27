@@ -66,58 +66,70 @@ type message struct {
 }
 
 type chatRequest struct {
-	Model    string    `json:"model"`
-	Messages []message `json:"messages"`
+	Model    string     `json:"model"`
+	Messages []message  `json:"messages"`
+	Stream   streamFlag `json:"stream,omitempty"`
 }
 
 func validText(text string) bool {
 	return len(text) <= maxText && strings.TrimSpace(text) != ""
 }
 
-func chatBody(w http.ResponseWriter, r *http.Request) ([]byte, int) {
+func chatBody(w http.ResponseWriter, r *http.Request) (chatRequest, int) {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" || r.Header.Get("Content-Encoding") != "" {
-		return nil, http.StatusUnsupportedMediaType
+		return chatRequest{}, http.StatusUnsupportedMediaType
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return nil, http.StatusRequestEntityTooLarge
+		return chatRequest{}, http.StatusRequestEntityTooLarge
 	}
 	if err != nil || !utf8.Valid(raw) || !json.Valid(raw) {
-		return nil, http.StatusBadRequest
+		return chatRequest{}, http.StatusBadRequest
 	}
 	var chat chatRequest
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	// HeyBox sends the system prompt, at most four previous turns and a question.
 	if decoder.Decode(&chat) != nil || chat.Model != model || len(chat.Messages) < 1 || len(chat.Messages) > 10 {
-		return nil, http.StatusBadRequest
+		return chatRequest{}, http.StatusBadRequest
 	}
 	for _, m := range chat.Messages {
 		if (m.Role != "system" && m.Role != "user" && m.Role != "assistant") || !validText(m.Content) {
-			return nil, http.StatusBadRequest
+			return chatRequest{}, http.StatusBadRequest
 		}
 	}
-	body, _ := json.Marshal(chatRequest{Model: model, Messages: chat.Messages})
-	return body, 0
+	return chat, 0
 }
 
 // Construct a new request. Never forward a caller's credentials, headers or URL.
-func (g *gateway) fetch(ctx context.Context, method, path string, body []byte, out any) bool {
+func (g *gateway) open(ctx context.Context, method, path string, body []byte, stream bool) *http.Response {
 	req, err := http.NewRequestWithContext(ctx, method, upstream+path, bytes.NewReader(body))
 	if err != nil {
-		return false
+		return nil
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	resp, err := g.client.Do(req)
 	if err != nil {
+		return nil
+	}
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxResponse || resp.Header.Get("Content-Encoding") != "" {
+		resp.Body.Close()
+		return nil
+	}
+	return resp
+}
+
+func (g *gateway) fetch(ctx context.Context, method, path string, body []byte, out any) bool {
+	resp := g.open(ctx, method, path, body, false)
+	if resp == nil {
 		return false
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxResponse {
-		return false
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	return err == nil && len(raw) <= maxResponse && utf8.Valid(raw) && json.Unmarshal(raw, out) == nil
 }
@@ -165,9 +177,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 		return
 	}
-	body, status := chatBody(w, r)
+	chat, status := chatBody(w, r)
 	if status != 0 {
 		w.WriteHeader(status)
+		return
+	}
+	body, _ := json.Marshal(chat)
+	if chat.Stream {
+		g.stream(w, r, body)
 		return
 	}
 	var reply struct {
@@ -180,9 +197,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
+	answer := visible(reply.Choices[0].Message.Content)
+	if !validText(answer) {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]any{
 		"model": model, "object": "chat.completion",
-		"choices": []map[string]any{{"index": 0, "message": message{"assistant", reply.Choices[0].Message.Content}}},
+		"choices": []map[string]any{{"index": 0, "message": message{"assistant", answer}}},
 	})
 }
 
