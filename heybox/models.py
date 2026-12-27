@@ -145,7 +145,7 @@ class Models:
         with self._lock:
             history = [(q, a) for expiry, q, a in self._history if expiry > now]
         messages = [{"role": "system", "content":
-                     "你是智能音箱 HeyBox，小名小盒。请用简短自然的中文回答，控制在一百字以内，避免表格和 Markdown。"}]
+                     "你是智能音箱 HeyBox，小名小飞。请用简短自然的中文回答，控制在一百字以内，避免表格和 Markdown。"}]
         for question, answer in history:
             messages.extend([{"role": "user", "content": question},
                              {"role": "assistant", "content": answer}])

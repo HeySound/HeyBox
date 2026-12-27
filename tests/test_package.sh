@@ -7,6 +7,10 @@ export TRIM_PKGETC="$work/etc" TRIM_PKGTMP="$work/tmp" TRIM_PKGVAR="$work/var"
 export TRIM_APPDEST="$work/app" TRIM_TEMP_LOGFILE="$work/err"
 mkdir "$TRIM_APPDEST" "$TRIM_PKGETC" "$TRIM_PKGTMP" "$TRIM_PKGVAR"
 cp -R app/heybox app/lifecycle.py "$TRIM_APPDEST/"
+mkdir -p "$TRIM_APPDEST/vendor" "$TRIM_APPDEST/models/kws"
+cp -R app/vendor/pypinyin "$TRIM_APPDEST/vendor/"
+cp app/models/kws/tokens.txt "$TRIM_APPDEST/models/kws/"
+test -s app/vendor/pypinyin-*.dist-info/licenses/LICENSE.txt
 test -s "$TRIM_APPDEST/heybox/hermes-satellite-LICENSE.txt"
 cleanup() {
     ./cmd/main stop || :
@@ -24,10 +28,12 @@ request "$url/app.css" >/dev/null
 request "$url/app.js" >/dev/null
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
-request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off"}' >/dev/null
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小飞", "小飞小飞"]'
+request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off","wake":["你好小星"]}' >/dev/null
 ./cmd/main stop
 test ! -e "$TRIM_APPDEST/app.sock"
 ./cmd/main start
 request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["dialog"] == "off"'
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小星"]'
 ./cmd/main stop
 echo "HeyBox panel + lifecycle OK"

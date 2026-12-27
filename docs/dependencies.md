@@ -31,6 +31,7 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 | --- | --- | --- |
 | [hermes-satellite](https://github.com/duaneoca/hermes-satellite/blob/c97cf5b479c872c908a9f4e60d78b901fe24a5db/src/hermes_satellite/core/speech_text.py) 的 make_speakable | 改写为中文朗读前处理，过滤围栏代码、链接地址、部分思考标签和列表符号，限制长度 | MIT，Copyright (c) 2026 Duane Pinkerton。完整声明随代码放在 `app/heybox/hermes-satellite-LICENSE.txt`。没有引入 Hermes 或 OpenClaw 运行时 |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 及 sherpa-onnx-core 2.0.4 | 本地唤醒、识别与合成 | 均声明 Apache-2.0。主轮子附 `sherpa_onnx-2.0.4.dist-info/licenses/LICENSE`，core 的 METADATA 声明该许可，未发现独立 LICENSE |
+| [pypinyin](https://github.com/mozillazg/python-pinyin) 0.56.0 | 本地将自定义中文唤醒词转换成带调声母和韵母序列 | MIT，附 `pypinyin-0.56.0.dist-info/licenses/LICENSE.txt` |
 | [miniaudio](https://github.com/irmen/pyminiaudio) 1.73 | 录音、解码、输出 | MIT，随附 LICENSE 包含 Python 绑定、miniaudio 与 stb_vorbis 署名 |
 | [webrtcvad-wheels](https://github.com/daanzu/py-webrtcvad-wheels/blob/master/LICENSE) 2.0.14.post1 | 语音活动检测 | 包装代码 MIT，WebRTC 部分附三条款 BSD 声明 |
 | [NumPy](https://github.com/numpy/numpy) 2.2.6 | 样本数组处理 | BSD，保留 `numpy-2.2.6.dist-info/LICENSE.txt` 内的第三方说明及子目录许可 |

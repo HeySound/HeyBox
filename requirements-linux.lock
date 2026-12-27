@@ -243,6 +243,10 @@ pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
     # via cffi
+pypinyin==0.56.0 \
+    --hash=sha256:6b7d286e06e362ad8a099112e0b53ab0159fb9e6239940f50b27b2873eba24fa \
+    --hash=sha256:777702eddb51da64b32872c21690df48cbfbdacc1f0bb574881f589628e79a67
+    # via -r requirements.txt
 sherpa-onnx==2.0.4 \
     --hash=sha256:019ddc9688eae877e3d68154518ea6de0c764df3c40785b927a3f12547aa8e97 \
     --hash=sha256:0285ea980257ded94e114772ec6cae45dbf280ca35523bb8704d23cdf2b60de1 \

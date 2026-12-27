@@ -90,9 +90,9 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(settings.SECRETS.isdisjoint(data["settings"]))
         self.assertEqual(self.request("/settings"), data)
         self.assertEqual(stat.S_IMODE(settings.path().stat().st_mode), 0o600)
-        self.request("/save", payload={"volume": 22, "wake": settings.WORDS[-1]})
+        self.request("/save", payload={"volume": 22, "wake": [settings.WORDS[-1]]})
         self.assertEqual(settings.load(), {**settings.DEFAULTS, **CREDS, "music_username": "user",
-                                           "volume": 22, "wake": settings.WORDS[-1]})
+                                           "volume": 22, "wake": [settings.WORDS[-1]]})
         data = self.request("/save", payload={"chat_url": "https://example.org/v1", "asr_key": ""})
         self.assertEqual(set(data["saved"]), {"tts_key", "music_password", "agent_key"})
         self.assertEqual(settings.load()["chat_key"], "")
@@ -114,6 +114,35 @@ class PanelTest(unittest.TestCase):
         self.request("/save", payload={"dialog": "off", "agent_url": "https://example.org/v1"})
         self.assertFalse(settings.load()["agent_key"])
         self.assertFalse(settings.load()["chat_key"])
+
+    def test_legacy_wake_migration_preserves_settings_and_secrets(self):
+        for legacy in ("你好小盒", "小盒小盒", "你好小音"):
+            prior = dict(settings.DEFAULTS, wake=legacy, volume=20, chat_key=CREDS["chat_key"])
+            settings.save(prior)
+            previous = settings.path().read_bytes()
+            result = self.request("/settings")
+            self.assertEqual(result["words"], ["你好小飞", "小飞小飞"])
+            self.assertEqual(result["settings"]["wake"], result["words"])
+            self.assertEqual(settings.path().read_bytes(), previous)
+            self.request("/save", payload={"volume": 22})
+            self.assertEqual(settings.load(), dict(prior, wake=result["words"], volume=22))
+
+    def test_custom_wake_save_and_rejection(self):
+        tokens = self.config / "tokens.txt"
+        tokens.write_text("n 0\nǐ 1\nh 2\nǎo 3\nx 4\niǎo 5\nīng 6\nf 7\nēi 8\n")
+        self.enterContext(patch("heybox.wakewords.TOKENS", tokens))
+        for words in (["你好小星"], settings.WORDS + ["你好小星"], ["小飞小飞"]):
+            result = self.request("/save", payload={"wake": words})
+            self.assertEqual(result["settings"]["wake"], words)
+            self.assertEqual(self.request("/settings")["settings"]["wake"], words)
+        previous = settings.path().read_bytes()
+        for invalid in [[], [True], [{}], ["小"], ["你好 小飞"], ["星星@星星"], ["星星\n星星"],
+                        ["你好小飞", "你好小菲"], ["你好小星", "星星你好"], ["甲乙丙丁戊己庚辛壬"],
+                        ["你好小盒"], ["鿽鿽"], ["你好小飞", "你好小飞"]]:
+            with self.subTest(invalid=invalid):
+                response = self.request("/save", 400, {"wake": invalid})
+                self.assertTrue(response["error"])
+                self.assertEqual(settings.path().read_bytes(), previous)
 
     def test_rejected_settings_leave_previous_file_intact(self):
         self.request("/save", payload={"volume": 24})

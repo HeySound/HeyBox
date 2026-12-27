@@ -3,9 +3,11 @@ from collections import defaultdict, deque
 from contextlib import ExitStack
 import io
 import math
+import os
 from pathlib import Path
 import queue
 import sys
+from tempfile import NamedTemporaryFile
 import threading
 import wave
 
@@ -14,7 +16,7 @@ import numpy as np
 import sherpa_onnx
 import webrtcvad
 
-from .settings import KEYWORDS
+from .wakewords import WakeWordError, compile_words
 from .volume import Volume
 
 RATE = 16000
@@ -58,13 +60,29 @@ def devices():
 
 
 class Wake:
-    def __init__(self, word, root=Path("models/kws")):
+    def __init__(self, words, root=Path("models/kws")):
         paths = {name: str(root / (name + ".onnx")) for name in ("encoder", "decoder", "joiner")}
         paths["tokens"] = str(root / "tokens.txt")
         if not all(Path(p).is_file() for p in paths.values()):
             raise AudioError("缺少唤醒模型，请检查应用包")
-        self.engine = sherpa_onnx.KeywordSpotter(**paths, keywords_file=str(KEYWORDS), num_threads=1)
-        self.word = word
+        if isinstance(words, str):
+            words = [words]
+        try:
+            keywords = compile_words(words, root / "tokens.txt")
+            # sherpa reads the file once during construction. Never edit the package
+            # or keep disabled phrases in the decoding graph.
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.getenv("TRIM_PKGTMP"),
+                                    prefix="heybox-kws-") as tmp:
+                tmp.write(keywords)
+                tmp.flush()
+                self.engine = sherpa_onnx.KeywordSpotter(
+                    **paths, keywords_file=tmp.name, num_threads=1)
+        except WakeWordError as error:
+            raise AudioError(str(error)) from None
+        except OSError:
+            raise AudioError("无法创建唤醒词表，请检查应用临时目录权限") from None
+        self.words = frozenset(words)
+        self.matched = None
         self.reset()
 
     def reset(self):
@@ -78,7 +96,8 @@ class Wake:
             result = self.engine.get_result(self.stream)
             if result:
                 self.reset()
-                return result == self.word
+                self.matched = result if result in self.words else None
+                return self.matched is not None
         return False
 
 

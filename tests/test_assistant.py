@@ -60,6 +60,7 @@ class RecorderTest(unittest.TestCase):
 
     def test_only_selected_word_activates(self):
         with patch.object(audio.Path, "is_file", return_value=True), \
+                patch.object(audio.Path, "read_text", return_value="n\nǐ\nh\nǎo\nx\niǎo\nf\nēi"), \
                 patch.object(audio.sherpa_onnx, "KeywordSpotter") as spotter:
             engine = spotter.return_value
             engine.is_ready.return_value = True

@@ -26,12 +26,18 @@ def frames(data):
 
 def test(folder):
     # Include actual speech and silence, before and after the waking phrase.
-    for word in settings.WORDS:
-        wake = audio.Wake(word)
-        assert any(wake.feed(f) for f in frames(render(word, folder))), word
-        print(word, "OK")
-    wake = audio.Wake(settings.WORDS[0])
-    assert not any(wake.feed(f) for f in frames(render("书架旁边有一盏台灯", folder)))
+    custom = "你好小星"
+    both = settings.WORDS
+    samples_by_word = {w: render(w, folder) for w in both + [custom, "你好小盒", "书架旁边有一盏台灯"]}
+    for enabled in [both, [custom], both + [custom]]:
+        wake = audio.Wake(enabled)
+        for word, pcm in samples_by_word.items():
+            wake.reset()
+            found = any(wake.feed(f) for f in frames(pcm))
+            assert found == (word in enabled), (enabled, word, found)
+            if found:
+                assert wake.matched == word, wake.matched
+        print("Wake set OK", enabled)
     player, rec = audio.Player(35), audio.Recorder()
     samples = player.playback()
     next(samples)
@@ -57,7 +63,7 @@ def test(folder):
         bridge.download.return_value = audio.wav(bytes(16000))
         box = assistant.Assistant(dict(settings.DEFAULTS, music_username="stub"), player,
                                   lambda *_: None)
-        reply = stack.enter_context(patch.object(box.models, "reply", return_value="你好，我是小盒。"))
+        reply = stack.enter_context(patch.object(box.models, "reply", return_value="你好，我是小飞。"))
         speak = stack.enter_context(patch.object(box.models, "speak", wraps=box.models.speak))
         stack.enter_context(patch.object(player.done, "wait", side_effect=drain))
         turn("播放测试歌曲")
@@ -72,7 +78,7 @@ def test(folder):
         reply.assert_not_called()
         turn("为什么天空是蓝色的")
         reply.assert_called_once_with("为什么天空是蓝色的")
-        speak.assert_called_once_with("你好，我是小盒。")
+        speak.assert_called_once_with("你好，我是小飞。")
         assert player.paused
         with patch.object(settings, "agent") as gateway:
             gateway.return_value.reply.return_value = "**声波**是机械波。"
@@ -81,7 +87,7 @@ def test(folder):
             turn("问助手为什么天空是蓝色的")
             gateway.return_value.reply.assert_called_once_with("为什么天空是蓝色的")
             assert player.paused
-        with wave.open(io.BytesIO(box.models.speak("你好，我是小盒。"))) as f:
+        with wave.open(io.BytesIO(box.models.speak("你好，我是小飞。"))) as f:
             assert f.getframerate() == 8000 and any(f.readframes(f.getnframes()))
     print("Local speech OK. Simulated chat, music provider and sound card.")
 

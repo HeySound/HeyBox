@@ -7,11 +7,11 @@ from tempfile import NamedTemporaryFile
 from .agent import OpenClaw
 from .models import Endpoint, Models
 from .music import Music
+from .wakewords import LEGACY, PRESETS, compile_words
 
-KEYWORDS = Path(__file__).with_name("keywords.txt")
-WORDS = [line.split("@")[1] for line in KEYWORDS.read_text().splitlines() if line]
+WORDS = list(PRESETS)
 DEFAULTS = {
-    "mic": "", "speaker": "", "wake": WORDS[0], "volume": 35, "autorun": False,
+    "mic": "", "speaker": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
     "local_asr": True, "local_tts": True,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
     "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
@@ -62,8 +62,9 @@ def merge(old, changes):
                 key == "music_password" and old["music_username"] != cfg["music_username"]) or (
                 key == "agent_key" and old["agent_model"] != cfg["agent_model"])):
             cfg[key] = ""  # Never carry an old secret to a new service.
-    if not 1 <= cfg["volume"] <= 100 or cfg["wake"] not in WORDS or not cfg["voice"].strip():
-        raise ValueError("请检查音量、唤醒词及合成音色")
+    compile_words(cfg["wake"])
+    if not 1 <= cfg["volume"] <= 100 or not cfg["voice"].strip():
+        raise ValueError("请检查音量及合成音色")
     if cfg["dialog"] not in ("model", "openclaw", "off"):
         raise ValueError("请选择对话方式")
     agent(cfg)
@@ -81,9 +82,13 @@ def path():
 
 def load():
     try:
-        return merge(DEFAULTS, json.loads(path().read_bytes()))
+        saved = json.loads(path().read_bytes())
     except FileNotFoundError:
-        return DEFAULTS.copy()
+        return {**DEFAULTS, "wake": WORDS.copy()}
+    # Only migrate legacy settings on read. An explicit list can opt back into an old phrase.
+    if isinstance(saved, dict) and saved.get("wake") in LEGACY:
+        saved["wake"] = WORDS.copy()
+    return merge(DEFAULTS, saved)
 
 
 def save(config):

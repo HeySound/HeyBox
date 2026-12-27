@@ -36,7 +36,7 @@
         <path d="M111 61h12m73 0h12m-6 -4v8M156 57l11 4-11 4Z" fill="white" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="M142 136v4m7-9v14m7-20v26m7-19v12m7-16v20m7-13v6" stroke="white" stroke-width="4" stroke-linecap="round"/>
       </svg>
-      <h1 id="word">你好小盒</h1>
+      <h1 id="word" aria-live="polite">唤醒词</h1>
       <p>说出唤醒词，听到提示音后再说话</p>
       <button type="button" id="toggle" class="primary" disabled>开启麦克风</button>
       <p id="detail" role="alert"></p>
@@ -62,7 +62,20 @@
         <label>麦克风<select id="mic" name="mic"></select></label>
         <label>音箱<select id="speaker" name="speaker"></select></label>
         <p id="deviceInfo" class="warning"></p>
-        <label>唤醒词<select id="wake" name="wake"></select></label>
+        <div id="wakeGroup">
+          <div class="wake-options">
+            <div role="group" aria-labelledby="wakeTitle" aria-describedby="wakeHint wakeError">
+              <h3 id="wakeTitle">预设唤醒词 <span>可多选</span></h3>
+              <div id="wake"></div>
+            </div>
+            <label>自定义唤醒词 <span>可选</span>
+              <input id="customWake" name="customWake" spellcheck="false" placeholder="例如，你好小星"
+                     aria-describedby="wakeHint wakeError">
+            </label>
+          </div>
+          <p id="wakeHint">自定义词可单独使用，填入即启用，清空即取消。限 2～8 个汉字，推荐 4～6 字，避开近音词。</p>
+          <p id="wakeError" class="warning" role="alert"></p>
+        </div>
         <label>启动音量 <output id="level" for="volume"></output>
           <input type="range" id="volume" name="volume" min="1" max="100">
         </label>

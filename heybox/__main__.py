@@ -36,18 +36,21 @@ def listen():
 
 def test_wake(filename, word):
     import wave
-    from .audio import Wake, FRAME, RATE
-    wake = Wake(word)
+    from .audio import AudioError, Wake, FRAME, RATE
+    try:
+        wake = Wake(word)
+    except AudioError as error:
+        raise SystemExit(str(error)) from None
     with wave.open(filename, "rb") as f:
         if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (RATE, 1, 2):
             raise SystemExit("请提供单声道 16 kHz PCM16 WAV 文件")
         while data := f.readframes(FRAME):
             if wake.feed(data):
-                print(f"{word}  {f.tell() / RATE:.2f} s")
+                print(f"{wake.matched}  {f.tell() / RATE:.2f} s")
                 return 0
         for _ in range(40):
             if wake.feed(bytes(FRAME * 2)):
-                print(word)
+                print(wake.matched)
                 return 0
     print("未唤醒")
     return 1
@@ -64,7 +67,8 @@ def main():
         from .audio import devices
         print(json.dumps({k: list(v) for k, v in devices().items()}))
     elif len(args) in (2, 3) and args[0] == "wake-test":
-        return test_wake(args[1], args[2] if len(args) == 3 else "你好小盒")
+        from .settings import WORDS
+        return test_wake(args[1], args[2] if len(args) == 3 else WORDS)
     else:
         raise SystemExit("python -m heybox serve | devices | wake-test FILE [WORD]")
 

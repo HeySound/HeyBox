@@ -142,15 +142,49 @@ async function refresh() {
       "" : "没有检测到完整的输入和输出设备，请检查连接或声卡权限。";
   } catch (e) { $("deviceInfo").textContent = e.message; }
 }
+function showWake(presets, active) {
+  $("wake").replaceChildren(...presets.map(word => {
+    const label = document.createElement("label");
+    label.className = "check";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "wake";
+    input.value = word;
+    input.checked = active.includes(word);
+    label.append(input, word);
+    return label;
+  }));
+  const selected = presets.filter(word => active.includes(word));
+  const custom = active.find(word => !presets.includes(word)) || "";
+  $("customWake").value = custom;
+  // The speaker card always reflects saved settings, even during edits.
+  $("word").replaceChildren(...[selected.join(" · "), custom].filter(Boolean).map(line => {
+    const span = document.createElement("span");
+    span.textContent = line;
+    return span;
+  }));
+  $("word").classList.toggle("compact", active.length > 1 || custom.length > 6);
+  $("word").setAttribute("aria-label", "已保存的唤醒词，" + active.join("，"));
+}
+$("wakeGroup").oninput = () => {
+  $("wakeError").textContent = "";
+  $("customWake").removeAttribute("aria-invalid");
+};
+function wakeError(message) {
+  document.querySelector('[data-tab="devices"]').click();
+  $("wakeError").textContent = message;
+  $("customWake").setAttribute("aria-invalid", "true");
+  $("customWake").focus();
+}
 function apply(result) {
   stored = result.settings;
-  field("wake").replaceChildren(...result.words.map(v => new Option(v,v)));
+  showWake(result.words, stored.wake);
   devices(stored);
   for (const [key,value] of Object.entries(stored)) {
+    if (key === "wake") continue;
     if (field(key).type === "checkbox") field(key).checked = value;
     else field(key).value = value;
   }
-  $("word").textContent = stored.wake;
   updateModes();
   $("level").textContent = stored.volume + "%";
   for (const key of secretKeys) {
@@ -183,8 +217,16 @@ for (const tab of document.querySelectorAll("[data-tab]")) {
 form.onsubmit = event => {
   event.preventDefault();
   if (running || busy || !ready) return;
-  const data = {};
+  const wake = Array.from($("wake").querySelectorAll("input:checked"), input => input.value);
+  const custom = $("customWake").value.trim();
+  if (custom && !/^[\u4e00-\u9fff]{2,8}$/u.test(custom)) {
+    return wakeError("自定义唤醒词须为 2～8 个汉字，不含空格、数字或标点。");
+  }
+  if (custom && !wake.includes(custom)) wake.push(custom);
+  if (!wake.length) return wakeError("请至少选择一个预设唤醒词，或填写自定义唤醒词。");
+  const data = {wake};
   for (const key of Object.keys(stored)) {
+    if (key === "wake") continue;
     const el = field(key);
     data[key] = el.type === "checkbox" ? el.checked : el.type === "range" ? +el.value : el.value.trim();
   }

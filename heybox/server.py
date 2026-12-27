@@ -12,6 +12,7 @@ import threading
 from . import settings
 from .models import ModelError
 from .music import MusicError
+from .wakewords import WakeWordError
 
 PREFIX = "/app/heybox"
 ROOT = Path(__file__).parent
@@ -146,7 +147,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if route == "/devices":
                 return self.send(get_devices())
             return self.send({}, 404)
-        except (PanelError, MusicError, ModelError) as error:
+        except (PanelError, MusicError, ModelError, WakeWordError) as error:
             return self.send({"error": str(error)}, 400)
         except (ValueError, TypeError, RecursionError):
             return self.send({"error": "配置内容无效，请核对字段和格式"}, 400)
