@@ -4,7 +4,11 @@
 以普通账号准备或启动独立的本机 Qwen3 4B 服务。默认仅检查，详见 docs/windows.md。
 #>
 [CmdletBinding(PositionalBinding = $false)]
-param([ValidateSet('Check','Prepare','Start')][string]$Action = 'Check')
+param(
+    [ValidateSet('Check','Prepare','Start','Lan')][string]$Action = 'Check',
+    [string]$WindowsIP,
+    [string]$NasIP
+)
 
 $ErrorActionPreference = 'Stop'
 $helper = Join-Path $PSScriptRoot 'HeyBox-Ollama.ps1'
@@ -26,6 +30,12 @@ $zip = Join-Path $base "ollama-v$version-amd64.zip"
 $exe = Join-Path $runtime 'ollama.exe'
 $models = Join-Path $base 'models'
 $model = 'qwen3:4b'
+if ($Action -eq 'Lan') {
+    if (-not $WindowsIP -or -not $NasIP) { throw '局域网模式需要指定 WindowsIP 和 NasIP。' }
+    & (Join-Path $PSScriptRoot 'HeyBox-Lan.ps1') -Action Check -WindowsIP $WindowsIP -NasIP $NasIP
+} elseif ($WindowsIP -or $NasIP) {
+    throw '请仅为 Lan 操作指定地址。'
+}
 if ($Action -eq 'Check') {
     Write-Host "便携版 v$version 程序存在  $(Test-Path -LiteralPath $exe -PathType Leaf)"
     & $helper -Action Check
@@ -37,10 +47,19 @@ function Assert-HeyBoxPortFree {
         Where-Object { $_.Port -eq 11434 }) { throw '已有程序监听 11434，未启动新服务。' }
 }
 
-function Assert-HeyBoxListener($Server) {
-    $listen = @(Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue)
-    if ($Server.HasExited -or $listen.Count -ne 1 -or $listen[0].LocalAddress -ne '127.0.0.1' -or
-        $listen[0].OwningProcess -ne $Server.Id) { throw '无法确认本次服务只监听本机。' }
+function Assert-HeyBoxListener($Server, [int]$Port = 11434, [string]$Address = '127.0.0.1') {
+    $listen = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if ($Server.HasExited -or $listen.Count -ne 1 -or $listen[0].LocalAddress -ne $Address -or
+        $listen[0].OwningProcess -ne $Server.Id) { throw "无法确认本次服务独占指定地址和端口 $Port。" }
+}
+
+function Get-HeyBoxGatewayInfo {
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSScriptRoot 'heybox-gateway.exe'))
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $PSScriptRoot
+    $info.EnvironmentVariables['HEYBOX_WINDOWS_IP'] = $WindowsIP
+    $info.EnvironmentVariables['HEYBOX_NAS_IP'] = $NasIP
+    return $info
 }
 
 function Get-HeyBoxProcessInfo([string]$Arguments) {
@@ -106,6 +125,7 @@ if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne (Get-Content -Li
 }
 
 Assert-HeyBoxPortFree
+$gatewayProcess = $null
 $server = New-HeyBoxProcess 'serve'
 try {
     for ($i = 0; $i -lt 40; $i++) {
@@ -130,10 +150,30 @@ try {
     Assert-HeyBoxListener $server
     & $helper -Action Test -Model $model
     Assert-HeyBoxListener $server
+    if ($Action -eq 'Lan') {
+        $gatewayProcess = [Diagnostics.Process]::Start((Get-HeyBoxGatewayInfo))
+        for ($i = 0; $i -lt 20; $i++) {
+            if ($gatewayProcess.HasExited -or $server.HasExited) { throw '网关或本机服务已退出。' }
+            if (Get-NetTCPConnection -LocalPort 11435 -State Listen -ErrorAction SilentlyContinue) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        Assert-HeyBoxListener $gatewayProcess 11435 $WindowsIP
+        Assert-HeyBoxListener $server
+        Write-Host "HeyBox  http://$($WindowsIP):11435/v1  $model  仅限 $NasIP"
+    }
     Write-Host '服务已就绪。请保留窗口，按 Ctrl+C 停止本次服务。'
-    while (-not $server.WaitForExit(500)) { }
+    while (-not $server.WaitForExit(500)) {
+        if ($gatewayProcess -and $gatewayProcess.HasExited) { throw '局域网网关已退出。' }
+    }
     throw "本机服务已退出，退出码 $($server.ExitCode)。"
 } finally {
-    if (-not $server.HasExited) { $server.Kill() }
-    $server.Dispose()
+    try {
+        if ($gatewayProcess) {
+            if (-not $gatewayProcess.HasExited) { $gatewayProcess.Kill() }
+            $gatewayProcess.Dispose()
+        }
+    } finally {
+        if (-not $server.HasExited) { $server.Kill() }
+        $server.Dispose()
+    }
 }

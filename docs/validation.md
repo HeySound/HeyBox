@@ -29,6 +29,17 @@
 
 实测后在开发机修改源码，直连问答沿用朗读前的思考标签过滤，先清理再写入追问历史。更新后的 Windows `Dialogue` 检查遇到标签会拒绝继续。132 项 Python 单元测试、9 项真实 PowerShell 客户端与模拟 HTTP 服务的回环测试均通过，包括标签处理、追问历史、接口异常与重定向。测试时 Windows 使用较早的脚本，以上保护新增后只在开发机验证。未替换 NAS 已安装的 0.5.1 包。
 
+## Windows 局域网网关开发验证
+
+在开发机上使用 Go 1.27.5 交叉构建 Windows x64 程序。以下检查不依赖真实局域网或显卡。Go 的 7 组测试含实际 HeyBox Python 客户端通过回环 HTTP 访问网关、模拟上游模型的目录和两轮中文对话。另检查来源 IP、拒绝管理接口和未知字段、模型过滤、响应大小、重定向和并发。PowerShell 7.6.6 运行 69 项防火墙模拟检查，覆盖规则与生效策略的网卡、程序、地址、端口和权限，验证失败时仅撤销新建规则。验证启动参数和监听进程归属。编译产物和实际设备地址均保留在仓库外。
+
+```sh
+export HEYBOX_TEST_PYTHON="$PWD/.venv/bin/python"
+(cd scripts/windows/gateway && go vet ./... && go test -race -count=1 -v ./...)
+pwsh -NoProfile -File tests/windows/test-lan.ps1
+pwsh -NoProfile -File tests/windows/test-localai.ps1
+```
+
 ## 0.4.1 本机与局域网
 
 - 115 项 Python 测试通过。通过临时面板保存和热更新 13 种主机地址，覆盖 5 类服务。检查公网 HTTP、非法地址、私网和公网混合解析、网卡选择、IPv6 默认端口、主机名变化以及更换地址后的凭据清除。局域网名称解析使用模拟结果。

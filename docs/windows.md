@@ -4,8 +4,8 @@
 
 | 已有条件 | 推荐连接 | HeyBox 中的服务地址示例 |
 | --- | --- | --- |
+| 可信局域网中的 Windows 显卡主机，仅供一台 NAS 问答 | [HeyBox 局域网网关](#局域网直连)，无需登录 Windows 账号或使用 SSH 隧道 | `http://192.168.1.20:11435/v1` |
 | 需要在 NAS 终端操作 Windows，或希望加密传送问答 | Windows 上 Ollama 只监听本机，由 NAS 建立临时 SSH 隧道 | `http://127.0.0.1:11435/v1` |
-| 可信局域网已限制只有 NAS 能访问模型端口 | Windows 临时启动 Ollama，明确绑定该电脑的私网 IPv4 | `http://192.168.1.20:11435/v1` |
 
 [Ollama 的 Windows 版](https://docs.ollama.com/windows)支持 NVIDIA 显卡，[GPU 列表](https://docs.ollama.com/gpu)包含 RTX 3060。对 6 GB 显存，先试已在本机准备好的小型量化中文对话模型。例如 [qwen3:4b](https://ollama.com/library/qwen3:4b) 的 Q4_K_M 权重约 2.5 GB。运行还需要上下文缓存和计算空间，桌面程序也会占用显存。实际能否全部留在显卡上、等待多久，都要在这台电脑上测。
 
@@ -79,7 +79,25 @@ ollama.exe list
 
 ## 3. 只选一种连接方式
 
-### 优先用 SSH 登录和隧道
+### 局域网直连
+
+使用第 1 步的便携版和 `qwen3:4b`。首次准备完成后按 Ctrl+C 退出原窗口。直连时 NAS 通过私网访问 Windows 上的 [HeyBox 网关](../scripts/windows/gateway/)，网关再调用同机 Ollama。麦克风、唤醒、本地指令和语音合成仍由 NAS 负责。
+
+1. 确认 NAS 访问电脑时的源 IPv4 和电脑的专用网 IPv4。下面用 `192.168.1.10` 表示 NAS、`192.168.1.20` 表示电脑。地址仅作示例。建议保留两台设备的 DHCP 租约，避免地址被重新分配。
+2. 在有 Python 3.10+ 和 Go 1.23+ 的开发机上，从仓库根目录用实际地址运行以下命令。目标目录须在仓库外且尚不存在。构建只用标准库，生成 Windows x64 程序和针对这对地址的启动脚本，无需在 Windows 安装开发工具。
+
+```sh
+python3 scripts/windows/build_lan.py --windows 192.168.1.20 --nas 192.168.1.10 --output ../HeyBox-LAN
+```
+
+3. 将整个目录复制到 Windows 上同一账号管理的固定位置。先核对来源和脚本。启动器会核对随包文件摘要以发现误传。这无法代替对整个目录和启动器来源的核验。PowerShell 执行策略 `RemoteSigned` 仅用于本次进程，遇到组织策略限制请联系管理员。
+4. 右键 **1-Install-Rule.cmd**，选择「以管理员身份运行」。[规则脚本](../scripts/windows/HeyBox-Lan.ps1)仅创建一条名为 `HeyBox-AI-From-NAS` 的[入站规则](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)，限定专用网、网卡、网关程序完整路径、电脑 IPv4、NAS IPv4 和 TCP 11435。规则持久保留。校验失败会尝试撤销本次创建的规则，已有同名规则不会被覆盖。无需允许整个应用访问所有网络。
+5. **用普通权限**双击 **2-Start.cmd**。每次启动前重新检查网络和规则。Ollama 独占 `127.0.0.1:11434`，本机测试成功后网关才监听 `192.168.1.20:11435`。窗口显示服务就绪后按第 4 节在 NAS 保存地址、模型，密钥留空。无需配置 Windows SSH 密码。
+6. 保留运行窗口。按 Ctrl+C 可停止本次网关和模型服务，不配置开机启动。下次使用只需运行 **2-Start.cmd**。撤销授权时先停服务，在原目录右键 **Remove-Rule.cmd** 以管理员身份运行。移动程序路径或更换 IP 时先撤销旧规则，再用新参数重新构建。
+
+**访问范围。** 网关也会核对 TCP 对端地址，仅提供 `GET /v1/models` 和 `POST /v1/chat/completions`。模型限定为 `qwen3:4b`，只传递文本消息，单路推理，不转发上游管理操作、调用方的密钥或 Cookie。HTTP 明文传输，来源地址限制无法验证设备身份。仅用于可信局域网，不要配置公网转发。需要加密时选下方隧道。
+
+### SSH 登录和隧道
 
 这条路线允许你从 NAS 的终端操作 Windows，同时让 HeyBox 调用模型。命令行权限属于登录的 Windows 用户，HeyBox 仅访问模型接口，不持有 SSH 凭据，也不把语音指令交给 Windows 终端执行。
 
@@ -189,7 +207,7 @@ foreach ($name in $rules) {
 }
 ```
 
-### 直接使用局域网
+### 已有独立访问控制时直接绑定 Ollama
 
 [Ollama 本地接口默认无需认证](https://docs.ollama.com/api/authentication)。直接绑定私网 IP 会开放整个 Ollama HTTP 接口，包含模型管理操作。HTTP 明文传送问答，**仅在已有访问控制把来源限制为 NAS 时使用**。不要开放到公网。没有这类限制，优先使用上面的隧道。
 

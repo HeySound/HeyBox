@@ -32,8 +32,9 @@ try {
     }
 } finally { $env:OLLAMA_HOST = $previousHost }
 
+$expectedPort = 11434
 function Get-NetTCPConnection($LocalPort, $State) {
-    if ($LocalPort -ne 11434 -or $State -ne 'Listen') { throw 'Unexpected socket query' }
+    if ($LocalPort -ne $expectedPort -or $State -ne 'Listen') { throw 'Unexpected socket query' }
     $sockets
 }
 $server = @{ Id = 47; HasExited = $false }
@@ -53,5 +54,28 @@ foreach ($case in 'missing','additional','wrong-process','wildcard','exited') {
     try { Assert-HeyBoxListener $server }
     catch { if ($_.Exception.Message -eq 'Unexpected socket query') { throw }; $rejected = $true }
     if (-not $rejected) { throw "Unexpected listener accepted for $case" }
+}
+$expectedPort = 11435
+$WindowsIP = '192.168.1.20'
+$NasIP = '192.168.1.10'
+$gatewayInfo = ($tree.EndBlock.Statements | Where-Object Name -eq 'Get-HeyBoxGatewayInfo').Body.GetScriptBlock()
+$launch = & $gatewayInfo
+$directory = Split-Path (Resolve-Path $path).Path -Parent
+if ($launch.UseShellExecute -or $launch.CreateNoWindow -or $launch.Arguments -or
+    $launch.FileName -ne (Join-Path $directory 'heybox-gateway.exe') -or
+    $launch.WorkingDirectory -ne $directory -or
+    $launch.EnvironmentVariables['HEYBOX_WINDOWS_IP'] -ne $WindowsIP -or
+    $launch.EnvironmentVariables['HEYBOX_NAS_IP'] -ne $NasIP) {
+    throw 'Unexpected gateway executable, console or network environment'
+}
+$server.HasExited = $false
+$sockets = @(@{ LocalAddress = $WindowsIP; OwningProcess = $server.Id })
+Assert-HeyBoxListener $server 11435 $WindowsIP
+foreach ($address in '::','0.0.0.0','127.0.0.1',$NasIP) {
+    $sockets[0].LocalAddress = $address
+    $rejected = $false
+    try { Assert-HeyBoxListener $server 11435 $WindowsIP }
+    catch { if ($_.Exception.Message -eq 'Unexpected socket query') { throw }; $rejected = $true }
+    if (-not $rejected) { throw "Unexpected gateway listener accepted for $address" }
 }
 Write-Host 'Portable launch settings and listener checks passed'
