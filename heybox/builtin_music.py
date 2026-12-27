@@ -7,7 +7,7 @@ import selectors
 import subprocess
 from time import monotonic
 
-from .music import Music, MusicError, _AUDIO_LIMIT, _JSON_LIMIT
+from .music import Music, MusicError, MusicTimeout, _AUDIO_LIMIT, _JSON_LIMIT
 
 HELPER = Path(__file__).resolve().parents[1] / "bin" / "heybox-music"
 _FIELDS = {"status": set(), "unbind": set(), "certificate": {"port"},
@@ -35,7 +35,7 @@ def _exchange(child, data, limit, deadline, cancel):
             if cancel is not None:
                 cancel.check()
             if monotonic() >= deadline:
-                raise MusicError("内置音桥请求超时")
+                raise TimeoutError
             for key, _ in selector.select(0.1):
                 if key.fileobj is child.stdin:
                     sent = os.write(key.fd, data[:512])  # POSIX minimum PIPE_BUF
@@ -74,7 +74,9 @@ def _call(op, args, cancel=None):
             finally:
                 if child.poll() is None:
                     child.kill()
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, TimeoutError):
+        if op in _READ:
+            raise MusicTimeout(op) from None
         raise MusicError("内置音桥请求超时") from None
     except (OSError, KeyError):
         raise MusicError("无法启动内置音桥，请检查应用安装与权限") from None
@@ -82,6 +84,8 @@ def _call(op, args, cancel=None):
         if len(result) <= 1024:
             try:
                 message = json.loads(result)["error"]
+                if message == "音乐读取超时" and op in _READ:
+                    raise MusicTimeout(op)
                 if message in _ERRORS:
                     raise MusicError(message)
             except (ValueError, KeyError, TypeError, RecursionError):

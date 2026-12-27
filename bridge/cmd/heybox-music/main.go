@@ -89,7 +89,11 @@ func run(in io.Reader, root, socket string) ([]byte, api.Problem) {
 	if token == "" {
 		return nil, "请先绑定飞牛音乐"
 	}
-	return api.Read(ctx, socket, token, req.Op, req.Args)
+	data, problem := api.Read(ctx, socket, token, req.Op, req.Args)
+	if problem != "" && ctx.Err() == context.DeadlineExceeded {
+		return nil, "音乐读取超时"
+	}
+	return data, problem
 }
 
 func execute(in io.Reader, out io.Writer, root, socket string) (code int) {

@@ -95,7 +95,8 @@ class Worker:
                     flags = {"found", "searched", "decoded", "played"}
                     if isinstance(result, dict) and result.keys() == {"error"} and isinstance(result["error"], str):
                         raise PanelError(result["error"])
-                    if (isinstance(result, dict) and result.keys() == flags | {"seconds"}
+                    if (isinstance(result, dict) and result.keys() in (flags | {"seconds"}, flags | {"seconds", "retried"})
+                            and type(result.get("retried", False)) is bool
                             and all(type(result[k]) is bool for k in flags)
                             and type(result["seconds"]) in (float, int) and 0 <= result["seconds"] <= 3
                             and (play or not result["played"])):

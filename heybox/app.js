@@ -617,8 +617,9 @@ function checkMusic(play) {
   return task(async () => {
     note(play ? "正在准备低音量试听…" : "正在检查曲库与解码，不会出声…");
     const r = await api("music-check", play ? {play:true, speaker:$("previewSpeaker").value} : {});
-    if (!r.found) return note("没有找到曲目，请核对曲库和账号权限。", true);
-    const search = r.searched ? "曲名搜索命中" : "已从随机列表取得曲目，曲名搜索未命中";
+    const retry = r.retried ? "曲库查询超时，已重试一次。" : "";
+    if (!r.found) return note(retry + "没有找到曲目，请核对曲库和账号权限。", true);
+    const search = retry + (r.searched ? "曲名搜索命中" : "已从随机列表取得曲目，曲名搜索未命中");
     if (!r.decoded) return note(search + "。解码未通过，请检查音频格式。", true);
     const preview = !play ? "未播放声音。" : r.played ? "已写入音频输出，请确认听感。" : "试听未完成，请检查音频输出。";
     note(search + "，已解码 " + Number(r.seconds).toFixed(1) + " 秒。" + preview, play && !r.played);

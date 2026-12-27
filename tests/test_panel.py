@@ -100,6 +100,10 @@ class PanelTest(unittest.TestCase):
         self.devices.return_value.stdout = json.dumps(result).encode()
         self.assertEqual(self.request("/music-check", payload={}), result)
         self.assertNotIn("--preview", self.devices.call_args.args[0])
+        self.devices.return_value.stdout = json.dumps(dict(result, retried=True)).encode()
+        self.assertTrue(self.request("/music-check", payload={})["retried"])
+        self.devices.return_value.stdout = json.dumps(dict(result, retried="private-marker")).encode()
+        self.request("/music-check", 400, {})
         result["played"] = True
         self.devices.return_value.stdout = json.dumps(result).encode()
         self.request("/music-check", 400, {})

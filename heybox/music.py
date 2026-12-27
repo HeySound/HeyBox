@@ -19,6 +19,15 @@ class MusicError(RuntimeError):
     """Safe for a spoken error message. Never include upstream text."""
 
 
+class MusicTimeout(MusicError):
+    """Identify the timed-out operation without echoing the URL, title or account."""
+    def __init__(self, method):
+        stage = {"ping": "验证音乐会话", "search3": "搜索曲名", "getRandomSongs": "获取随机曲目",
+                 "getStarred2": "读取收藏", "getPlaylists": "读取歌单列表",
+                 "getPlaylist": "读取歌单", "stream": "读取歌曲音频"}.get(method, "访问音桥")
+        super().__init__(stage + "超时")
+
+
 class DownloadCancel:
     """One per queued track. Never interrupt another request on the same Music client."""
     def __init__(self, turn=None):
@@ -187,7 +196,9 @@ class Music:
                 raise MusicError("NAS 本机端口拒绝连接。请确认已单独安装并启动「音桥」，再核对播放器端口") from None
             raise MusicError("音桥端口拒绝连接。请检查服务是否启动、地址和播放器端口是否正确") from None
         except TimeoutError:
-            raise MusicError("音桥服务超时") from None
+            if cancel is not None:
+                cancel.check()
+            raise MusicTimeout(method) from None
         except (OSError, ValueError, http.client.HTTPException):
             if cancel is not None:
                 cancel.check()

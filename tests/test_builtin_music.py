@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from heybox import audio, builtin_music as builtin, music_check, settings
-from heybox.music import DownloadCancel, Music, MusicError, Track
+from heybox.music import DownloadCancel, Music, MusicError, MusicTimeout, Track
 
 
 class MusicModeTests(unittest.TestCase):
@@ -77,6 +77,14 @@ class MusicModeTests(unittest.TestCase):
             with self.assertRaisesRegex(MusicError, "过大"):
                 builtin.manage("status", {})
 
+    def test_helper_reports_only_the_timed_out_operation(self):
+        script = self.root / "helper"
+        script.write_text('#!/bin/sh\ncat >/dev/null\necho \'{"error":"音乐读取超时"}\'\nexit 1\n')
+        script.chmod(0o700)
+        with patch.object(builtin, "HELPER", script):
+            with self.assertRaisesRegex(MusicTimeout, "^搜索曲名超时$"):
+                builtin._call("search3", {"query": "private-marker"})
+
 
 class MusicCheckTests(unittest.TestCase):
     def setUp(self):
@@ -105,6 +113,48 @@ class MusicCheckTests(unittest.TestCase):
         self.client.random_songs.return_value = [self.song]
         self.client.download.return_value = b"not audio"
         self.assertFalse(music_check.check(self.cfg, True)["decoded"])
+        self.output.assert_not_called()
+
+    def test_one_catalog_retry_does_not_repeat_media_or_output(self):
+        self.client.random_songs.side_effect = [MusicTimeout("getRandomSongs"), [self.song]]
+        with patch.object(music_check, "_preview", return_value=True) as output:
+            result = music_check.check(self.cfg, True)
+        self.assertTrue(result["retried"] and result["played"])
+        output.assert_called_once()
+        self.client.ping.assert_called_once()
+        self.client.download.assert_called_once_with(self.song)
+
+    def test_retry_budget_is_shared_between_catalog_reads(self):
+        self.client.random_songs.side_effect = [MusicTimeout("getRandomSongs"), [self.song]]
+        self.client.search.side_effect = MusicTimeout("search3")
+        with self.assertRaisesRegex(MusicTimeout, "^搜索曲名超时$"):
+            music_check.check(self.cfg, True)
+        self.client.search.assert_called_once()
+        self.client.download.assert_not_called()
+        self.output.assert_not_called()
+
+    def test_no_retry_for_session_or_stream_timeouts(self):
+        self.client.ping.side_effect = MusicTimeout("ping")
+        with self.assertRaisesRegex(MusicTimeout, "^验证音乐会话超时$"):
+            music_check.check(self.cfg, True)
+        self.client.ping.assert_called_once()
+        self.client.ping.side_effect = None
+        self.client.download.side_effect = MusicTimeout("stream")
+        with self.assertRaisesRegex(MusicTimeout, "^读取歌曲音频超时$"):
+            music_check.check(self.cfg, True)
+        self.client.download.assert_called_once()
+        self.output.assert_not_called()
+
+    def test_no_late_retry_or_delayed_output(self):
+        self.client.search.side_effect = MusicTimeout("search3")
+        with patch.object(music_check, "monotonic", side_effect=[1, 16]):
+            with self.assertRaises(MusicTimeout):
+                music_check.check(self.cfg, True)
+        self.client.search.assert_called_once()
+        self.client.search.side_effect = None
+        with patch.object(music_check, "monotonic", side_effect=[1, 57]):
+            with self.assertRaisesRegex(MusicError, "已取消试听"):
+                music_check.check(self.cfg, True)
         self.output.assert_not_called()
 
     def test_preview_bound_to_selected_device_and_gain(self):

@@ -3,10 +3,10 @@ from contextlib import closing
 import json
 import sys
 import threading
-from time import sleep
+from time import monotonic, sleep
 
 from . import audio, settings
-from .music import MusicError
+from .music import MusicError, MusicTimeout
 
 
 def _clip(data):
@@ -27,7 +27,7 @@ def _clip(data):
 def _preview(config, pcm):
     choice = config["speaker"]
     if not choice:
-        raise MusicError("请先选择并保存试听音箱")
+        raise MusicError("请先选择试听音箱")
     outputs = audio.devices()["speaker"]
     if choice not in outputs:
         raise MusicError("找不到已选音箱")
@@ -61,14 +61,30 @@ def _preview(config, pcm):
 
 def check(config, play=False):
     client = settings.music(config)
+    started = monotonic()
+    result = dict(found=False, searched=False, decoded=False, seconds=0, played=False)
+
+    def catalog(operation, *args):
+        # One extra read for the whole diagnostic, leaving time for stream and output.
+        # Never repeat a login, stream transfer or audio output.
+        try:
+            return operation(*args)
+        except MusicTimeout:
+            if result.get("retried") or monotonic() - started > 14:
+                raise
+            result["retried"] = True
+        return operation(*args)
+
     client.ping()
-    tracks = client.random_songs()
-    result = dict(found=bool(tracks), searched=False, decoded=False, seconds=0, played=False)
+    tracks = catalog(client.random_songs)
     if not tracks:
         return result
+    result["found"] = True
     track = tracks[0]
-    result["searched"] = any(item.id == track.id for item in client.search(track.title))
+    result["searched"] = any(item.id == track.id for item in catalog(client.search, track.title))
     data = client.download(track)
+    if play and monotonic() - started > 55:
+        raise MusicError("读取时间过长，已取消试听，音箱未打开")
     try:
         pcm = _clip(data)
     except (audio.AudioError, audio.ma.MiniaudioError, audio.ma.DecodeError):
