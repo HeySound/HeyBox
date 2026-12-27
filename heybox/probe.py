@@ -121,9 +121,9 @@ def _acoustic(config, detector, sample, flags):
     if not pcm:
         return
     try:
-        signal = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-        flags["peak"] = int(np.max(np.abs(signal)))
-        flags["rms"] = int(np.sqrt(np.mean(signal ** 2)))
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+        flags["peak"] = int(np.max(np.abs(samples)))
+        flags["rms"] = int(np.sqrt(np.mean(samples ** 2)))
         if flags["stimulus_played"]:
             flags["acoustic_wake"] = detector.detected(pcm[:stop], word)
             flags["acoustic_question"] = _exact(pcm[start:])
@@ -199,6 +199,9 @@ def run(config):
             models.reset()
         if flags["chat_ok"]:
             _announce(safe, flags, reply)
+    except (NameError, AttributeError, TypeError):
+        # Do not turn programming errors into misleading hardware diagnoses.
+        raise
     except Exception:
         pass
     return flags

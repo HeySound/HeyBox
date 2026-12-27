@@ -4,14 +4,18 @@ The speaker callback feeds a simulated microphone. No real hardware, traffic,
 or voice files. Check the real resampler, volume, detector and ASR together.
 """
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
+import json
+import runpy
 from unittest.mock import patch
 
 import numpy as np
 
-from heybox import audio, probe, settings
+from heybox import audio, settings
 
 BLOCK = audio.OUTPUT_RATE * audio.FRAME // audio.RATE
+QUESTION = "为什么天空是蓝色的"
 
 
 class Output:
@@ -50,7 +54,7 @@ def check(word):
         stack.callback(released.append, True)
 
     def reply(question):
-        assert released == [True] and question == probe.QUESTION
+        assert released == [True] and question == QUESTION
         return "蓝光更容易被空气分子散射。"
 
     config = dict(settings.DEFAULTS, mic="mic", speaker="out", dialog="model", wake=[word])
@@ -61,8 +65,12 @@ def check(word):
         stack.enter_context(patch.object(audio, "devices", return_value={"speaker": {"out": None}}))
         models = stack.enter_context(patch.object(settings, "models")).return_value
         models.reply.side_effect = reply
-        report = probe.run(config)
-        models.reply.assert_called_once_with(probe.QUESTION)
+        stack.enter_context(patch.object(settings, "load", return_value=config))
+        # Run the actual module entry point, including the native device alarm.
+        with redirect_stdout(io.StringIO()) as stream:
+            runpy.run_module("heybox.probe", run_name="__main__")
+        report = json.loads(stream.getvalue())
+        models.reply.assert_called_once_with(QUESTION)
     assert report["volume"] == 15 and report["peak"] > 0 and output.nonzero, report
     assert all(flag for flag in report.values() if type(flag) is bool), report
     print(word, "capture", report["capture_ms"], "ms, answer frames", output.nonzero)

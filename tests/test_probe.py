@@ -4,7 +4,7 @@ import io
 import json
 from queue import Empty
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from heybox import audio, local, models, probe, settings, stream_remote
 
@@ -87,6 +87,22 @@ class ProbeTest(unittest.TestCase):
         self.assertFalse(self.probe()["digital_wake"])
         self.transcribe.assert_not_called()
         self.devices.assert_not_called()
+        self.assert_no_request()
+
+    def test_main_arms_timeout_and_collects_samples(self):
+        with patch.object(probe, "__name__", "__main__"), patch.object(probe.signal, "alarm") as alarm:
+            report = self.probe()
+        self.assertEqual(alarm.call_args_list, [call(10), call(0)])
+        self.assertEqual(self.events, ["open", "close", "chat"])
+        self.assertEqual((report["peak"], report["rms"]), (52, 52))
+        self.assertTrue(report["answer_played"])
+
+    def test_main_clears_timeout_on_device_failure(self):
+        self.devices.side_effect = OSError()
+        with patch.object(probe, "__name__", "__main__"), patch.object(probe.signal, "alarm") as alarm:
+            report = self.probe()
+        self.assertEqual(alarm.call_args_list, [call(10), call(0)])
+        self.assertFalse(report["devices_opened"])
         self.assert_no_request()
 
     def test_digital_question_must_be_an_exact_match(self):
