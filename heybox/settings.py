@@ -1,0 +1,86 @@
+"""Keep credentials in the package's private configuration directory."""
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .models import Endpoint, Models
+from .music import Music
+
+KEYWORDS = Path(__file__).with_name("keywords.txt")
+WORDS = [line.split("@")[1] for line in KEYWORDS.read_text().splitlines() if line]
+DEFAULTS = {
+    "mic": "", "speaker": "", "wake": WORDS[0], "volume": 35, "autorun": False,
+    "local_asr": True, "local_tts": True,
+    "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
+    "chat_url": "http://127.0.0.1:11434/v1", "chat_model": "qwen3:4b", "chat_key": "",
+    "tts_url": "http://127.0.0.1:8091/v1", "tts_model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "tts_key": "", "voice": "vivian",
+    "music_url": "http://127.0.0.1:14040", "music_username": "", "music_password": "",
+}
+SECRETS = {"asr_key", "chat_key", "tts_key", "music_password"}
+
+
+def models(config):
+    def endpoint(key):
+        return Endpoint(config[key + "_url"], config[key + "_model"], config[key + "_key"])
+    return Models(endpoint("asr"), endpoint("chat"), endpoint("tts"), config["voice"],
+                  local_asr=config["local_asr"], local_tts=config["local_tts"])
+
+
+def music(config):
+    return Music(config["music_url"], config["music_username"], config["music_password"])
+
+
+def public(config):
+    return {
+        "settings": {k: v for k, v in config.items() if k not in SECRETS},
+        "saved": [k for k in SECRETS if config[k]], "words": WORDS,
+    }
+
+
+def merge(old, changes):
+    if not isinstance(changes, dict) or not changes.keys() <= DEFAULTS.keys():
+        raise ValueError("配置字段不正确")
+    for key, value in changes.items():
+        if type(value) is not type(DEFAULTS[key]):
+            raise ValueError("配置类型不正确")
+        if isinstance(value, str) and (len(value) > 2048 or not value.isprintable()):
+            raise ValueError("请检查配置长度及特殊字符")
+    cfg = {**old, **changes}
+    for key in SECRETS:
+        url = key.split("_")[0] + "_url"
+        if key not in changes and (old[url] != cfg[url] or (
+                key == "music_password" and old["music_username"] != cfg["music_username"])):
+            cfg[key] = ""  # Never carry an old secret to a new service.
+    if not 1 <= cfg["volume"] <= 100 or cfg["wake"] not in WORDS or not cfg["voice"].strip():
+        raise ValueError("请检查音量、唤醒词及合成音色")
+    models(cfg)
+    if cfg["music_password"] or cfg["music_username"]:
+        music(cfg)
+    else:
+        Music(cfg["music_url"], "validate", "validate")
+    return cfg
+
+
+def path():
+    return Path(os.environ["TRIM_PKGETC"]) / "settings.json"
+
+
+def load():
+    try:
+        return merge(DEFAULTS, json.loads(path().read_bytes()))
+    except FileNotFoundError:
+        return DEFAULTS.copy()
+
+
+def save(config):
+    dest = path()
+    with NamedTemporaryFile(dir=dest.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+        try:
+            json.dump(config, tmp, ensure_ascii=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, dest)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)

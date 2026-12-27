@@ -1,0 +1,80 @@
+"""macOS test using synthetic speech. Never opens the microphone or audio output."""
+from contextlib import ExitStack
+import io
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import wave
+
+from heybox import assistant, audio, settings
+from heybox.music import Track
+
+
+def render(text, folder):
+    path = Path(folder) / "voice.aiff"
+    subprocess.run(["say", "-v", "Tingting", "-o", str(path), text], check=True)
+    pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-ar", "16000",
+                                   "-ac", "1", "-f", "s16le", "pipe:1"])
+    return bytes(16000) + pcm + bytes(48000)
+
+
+def frames(data):
+    for i in range(0, len(data), 640):
+        yield data[i:i + 640].ljust(640, b"\x00")
+
+
+def test(folder):
+    # Include actual speech and silence, before and after the waking phrase.
+    for word in settings.WORDS:
+        wake = audio.Wake(word)
+        assert any(wake.feed(f) for f in frames(render(word, folder))), word
+        print(word, "OK")
+    wake = audio.Wake(settings.WORDS[0])
+    assert not any(wake.feed(f) for f in frames(render("书架旁边有一盏台灯", folder)))
+    player, rec = audio.Player(35), audio.Recorder()
+    samples = player.playback()
+    next(samples)
+
+    def drain(timeout):
+        for _ in range(int(timeout * 50)):
+            output = samples.send(960)
+            assert len(output) == 3840
+            if player.done.is_set():
+                return True
+        return False
+
+    def turn(phrase):
+        sequence = frames(render(phrase, folder))
+        with patch.object(rec, "frame", side_effect=sequence):
+            error = box.turn(rec)
+        assert not error, error
+        print(phrase, "OK")
+
+    with ExitStack() as stack:
+        bridge = stack.enter_context(patch.object(settings, "music")).return_value
+        bridge.search.return_value = [Track("1", "测试歌曲", "测试歌手")]
+        bridge.download.return_value = audio.wav(bytes(16000))
+        box = assistant.Assistant(dict(settings.DEFAULTS, music_username="stub"), player,
+                                  lambda *_: None)
+        reply = stack.enter_context(patch.object(box.models, "reply", return_value="你好，我是小盒。"))
+        speak = stack.enter_context(patch.object(box.models, "speak", wraps=box.models.speak))
+        stack.enter_context(patch.object(player.done, "wait", side_effect=drain))
+        turn("播放测试歌曲")
+        bridge.search.assert_called_once_with("测试歌曲")
+        assert player.song
+        turn("暂停音乐")
+        assert player.paused
+        reply.assert_not_called()
+        turn("为什么天空是蓝色的")
+        reply.assert_called_once_with("为什么天空是蓝色的")
+        speak.assert_called_once_with("你好，我是小盒。")
+        assert player.paused
+        with wave.open(io.BytesIO(box.models.speak("你好，我是小盒。"))) as f:
+            assert f.getframerate() == 8000 and any(f.readframes(f.getnframes()))
+    print("Local speech OK. Simulated chat, music provider and sound card.")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        test(folder)

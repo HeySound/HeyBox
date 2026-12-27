@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run the real fnOS entry point and control panel without loading hardware libraries.
+set -eu
+work=$(mktemp -d /tmp/heybox-package.XXXXXXXX)
+cd "$(dirname "$0")/../dist/package"
+export TRIM_PKGETC="$work/etc" TRIM_PKGTMP="$work/tmp" TRIM_PKGVAR="$work/var"
+export TRIM_APPDEST="$work/app" TRIM_TEMP_LOGFILE="$work/err"
+mkdir "$TRIM_APPDEST" "$TRIM_PKGETC" "$TRIM_PKGTMP" "$TRIM_PKGVAR"
+cp -R app/heybox app/lifecycle.py "$TRIM_APPDEST/"
+cleanup() {
+    ./cmd/main stop || :
+    rm -rf "$work"
+}
+trap cleanup EXIT
+./cmd/main start
+./cmd/main start
+./cmd/main status
+url=http://localhost/app/heybox
+request() { curl -fsS --unix-socket "$TRIM_APPDEST/app.sock" -H 'X-Trim-Userid: 1' -H 'X-Trim-Isadmin: true' "$@"; }
+request "$url" > "$work/page"
+grep -q '<title>HeyBox' "$work/page"
+request "$url/app.css" >/dev/null
+request "$url/app.js" >/dev/null
+request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
+request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25}' >/dev/null
+./cmd/main stop
+test ! -e "$TRIM_APPDEST/app.sock"
+./cmd/main start
+request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["volume"] == 25'
+./cmd/main stop
+echo "HeyBox panel + lifecycle OK"

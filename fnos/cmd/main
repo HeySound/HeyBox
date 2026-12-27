@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+umask 077
+
+fail() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" >> "$TRIM_TEMP_LOGFILE"
+    fi
+    printf '%s\n' "$1" >&2
+    [ "${action:-}" = status ] && exit 3
+    exit 1
+}
+
+action=${1:-}
+case "$action" in start|stop|status) ;; *) exit 1 ;; esac
+for dir in "${TRIM_APPDEST:-}" "${TRIM_PKGTMP:-}" "${TRIM_PKGVAR:-}" "${TRIM_PKGETC:-}"; do
+    case "$dir" in
+        /*) [ "$dir" != / ] && [ -d "$dir" ] || fail "HeyBox 应用目录不可用" ;;
+        *) fail "未获得 HeyBox 应用目录" ;;
+    esac
+done
+
+cd "$TRIM_APPDEST" || fail "无法进入 HeyBox 应用目录"
+unset TRIM_API_TOKEN
+# fnOS 安装的 python312 运行时与本应用的安装卷相互独立。
+export PATH="/var/apps/python312/target/bin:$PATH"
+export PYTHONPATH="$TRIM_APPDEST/vendor" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+command -v python3 >/dev/null || fail "请先安装 Python 3.12 运行环境"
+[ -r lifecycle.py ] || fail "缺少 HeyBox 启停程序"
+exec python3 -I -B lifecycle.py "$action"

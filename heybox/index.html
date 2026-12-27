@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeyBox · HeySound</title>
+<link rel="stylesheet" href="/app/heybox/app.css">
+<script defer src="/app/heybox/app.js"></script>
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+  <strong>HeyBox</strong><span class="family">HeySound</span>
+  <span id="status" role="status">连接中</span>
+</header>
+<main>
+  <aside>
+    <div class="scene">
+      <svg viewBox="0 0 320 220" role="img" aria-label="蓝色网面音箱">
+        <defs>
+          <linearGradient id="face"><stop stop-color="#103888"/><stop offset=".18" stop-color="#2153b7"/><stop offset=".5" stop-color="#437be8"/><stop offset=".79" stop-color="#2765cc"/><stop offset="1" stop-color="#0c3389"/></linearGradient>
+          <linearGradient id="lid" x2=".2" y2="1"><stop stop-color="#84bdff"/><stop offset="1" stop-color="#2262ce"/></linearGradient>
+          <radialGradient id="shadow"><stop stop-color="#002866" stop-opacity=".32"/><stop offset="1" stop-color="#002866" stop-opacity="0"/></radialGradient>
+          <pattern id="mesh" width="5" height="5" patternUnits="userSpaceOnUse">
+            <path d="M0 0L5 5M5 0L0 5" stroke="#fff" stroke-opacity=".14" stroke-width=".7"/>
+            <circle cx="2.5" cy="2.5" r="1.5" fill="#0b2f71" fill-opacity=".58"/>
+          </pattern>
+          <path id="shape" d="M69 68 Q69 44 160 44T251 68V159C251 203 69 203 69 159Z"/>
+        </defs>
+        <g fill="none" stroke="#77a9ff" opacity=".48"><ellipse cx="160" cy="166" rx="153" ry="46"/><ellipse cx="160" cy="166" rx="127" ry="37"/></g>
+        <ellipse fill="url(#shadow)" cx="160" cy="177" rx="117" ry="32"/>
+        <use href="#shape" fill="url(#face)"/><use href="#shape" fill="url(#mesh)"/>
+        <ellipse cx="160" cy="66" rx="91" ry="30" fill="#103c99"/>
+        <ellipse cx="160" cy="62" rx="90" ry="29" fill="url(#lid)" stroke="#d3ebff" stroke-width="2.5" id="ring"/>
+        <ellipse cx="160" cy="61" rx="81" ry="23" fill="#1e5fc4" opacity=".45"/>
+        <path d="M111 61h12m73 0h12m-6 -4v8M156 57l11 4-11 4Z" fill="white" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M142 136v4m7-9v14m7-20v26m7-19v12m7-16v20m7-13v6" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <h1 id="word">你好小盒</h1>
+      <p>说出唤醒词，听到提示音后再说话</p>
+      <button type="button" id="toggle" class="primary" disabled>开启麦克风</button>
+      <p id="detail" role="alert"></p>
+    </div>
+    <div class="examples">
+      <h3>试着说</h3>
+      <p>“为什么天空是蓝色的？”</p>
+      <p>“播放《歌名》”</p>
+      <p>“暂停音乐”　“继续播放”</p>
+    </div>
+  </aside>
+  <form id="settings" autocomplete="off">
+    <nav aria-label="配置">
+      <button type="button" data-tab="devices" aria-pressed="true">音频设备</button>
+      <button type="button" data-tab="models" aria-pressed="false">语音模型</button>
+      <button type="button" data-tab="music" aria-pressed="false">飞牛音乐</button>
+    </nav>
+    <fieldset id="fields" disabled>
+      <section id="devices">
+        <div class="row"><h2>输入与输出</h2><button id="refresh" class="quiet" type="button">刷新设备</button></div>
+        <p>选择接在 NAS 上的设备。推荐使用带回声消除的 USB 会议音箱。</p>
+        <label>麦克风<select id="mic" name="mic"></select></label>
+        <label>音箱<select id="speaker" name="speaker"></select></label>
+        <p id="deviceInfo" class="warning"></p>
+        <label>唤醒词<select id="wake" name="wake"></select></label>
+        <label>播放音量 <output id="level" for="volume"></output>
+          <input type="range" id="volume" name="volume" min="1" max="100">
+        </label>
+        <label class="check"><input type="checkbox" name="autorun">应用启动时自动开启麦克风</label>
+      </section>
+      <section id="models" hidden>
+        <h2>语音与对话</h2>
+        <p>内置中文识别和合成。问答需连接对话模型，可使用 NAS 上的 Ollama 或兼容 OpenAI 的云端服务。</p>
+        <div id="providers"></div>
+        <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
+        <p>更换地址会移除对应的旧密钥。云端识别会接收指令录音，对话服务接收文本和近期上下文，合成服务接收回答。</p>
+      </section>
+      <section id="music" hidden>
+        <h2>连接音桥</h2>
+        <p>先在 NAS 上安装飞牛音乐和第三方应用「音桥」，绑定有曲库权限的账号并开启 OpenSubsonic。</p>
+        <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
+        <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
+        <div id="musicSecret"></div>
+        <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。未配置时仍可语音问答。</p>
+        <button type="button" id="ping" class="secondary">测试已保存的连接</button>
+      </section>
+    </fieldset>
+    <footer>
+      <p id="notice" role="status"></p>
+      <button type="submit" id="save" class="primary" disabled>保存设置</button>
+    </footer>
+  </form>
+</main>
+<div class="privacy">唤醒词在 NAS 本地识别。开启麦克风前请告知同一空间内的其他人。</div>
+</body>
+</html>

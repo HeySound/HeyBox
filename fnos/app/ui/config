@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "heybox.main": {
+      "title": "HeyBox",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/heybox",
+      "gatewaySocket": "app.sock",
+      "url": "/app/heybox",
+      "allUsers": false,
+      "control": {"accessPerm": "readonly"}
+    }
+  }
+}

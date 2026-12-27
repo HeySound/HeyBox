@@ -1,0 +1,4 @@
+miniaudio==1.73
+numpy==2.2.6
+sherpa-onnx==2.0.4
+webrtcvad-wheels==2.0.14.post1

@@ -1,0 +1,145 @@
+"""Exercise the fnOS panel through a private Unix socket. No devices or providers."""
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import stat
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from heybox import server, settings
+
+ADMIN = (("X-Trim-Userid", "42"), ("X-Trim-Isadmin", "true"))
+JSON = ("Content-Type", "application/json")
+MARKER = ("X-HeyBox", "1")
+WRITE = (JSON, MARKER, ("Sec-Fetch-Site", "same-origin"))
+CREDS = {name: "stub-" + name for name in settings.SECRETS}
+
+
+class PanelTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        self.config = root / "etc"
+        self.config.mkdir()
+        self.enterContext(patch.dict(os.environ, TRIM_PKGETC=str(self.config)))
+        self.worker = server.Worker()
+        self.enterContext(patch.object(self.worker, "_watch"))
+        self.spawn = self.enterContext(patch.object(server.subprocess, "Popen"))
+        self.spawn.return_value.poll.return_value = None
+        self.devices = self.enterContext(patch.object(server.subprocess, "run"))
+        self.music = self.enterContext(patch.object(settings.Music, "_post"))
+        self.address = str(root / "test.sock")
+        panel = self.enterContext(server.Server(self.address, self.worker))
+        thread = threading.Thread(target=panel.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(panel.shutdown)
+
+    def request(self, route, status=200, payload=None, *, auth=ADMIN, headers=WRITE, length=None):
+        method = "GET" if payload is None else "POST"
+        lines = [f"{method} /app/heybox{route} HTTP/1.0", "Host: localhost"]
+        lines.extend(f"{k}: {v}" for k, v in auth)
+        data = b""
+        if payload is not None:
+            data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            lines.extend(f"{k}: {v}" for k, v in headers)
+            lines.append(f"Content-Length: {len(data) if length is None else length}")
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(2)
+            sock.connect(self.address)
+            sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + data)
+            with http.client.HTTPResponse(sock) as response:
+                response.begin()
+                self.assertEqual(response.status, status)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                body = response.read()
+                for secret in CREDS.values():
+                    self.assertNotIn(secret.encode(), body)
+                self.assertNotIn(b"private-marker", body)
+                return json.loads(body) if response.headers.get_content_type() == "application/json" else body
+
+    def test_require_single_admin_identity(self):
+        self.assertEqual(self.request("/health", auth=()), b"ok")
+        for auth in [(), ADMIN[:1], ADMIN[1:], (ADMIN[0], ("X-Trim-Isadmin", "false")),
+                     (("X-Trim-Userid", "abc"), ADMIN[1]), ADMIN + ADMIN[:1], ADMIN + ADMIN[1:]]:
+            with self.subTest(auth=auth):
+                self.request("/settings?admin=true", 403, auth=auth)
+                self.request("/start", 403, {"admin": True}, auth=auth)
+        self.spawn.assert_not_called()
+        for path in ["-extra/state", "/../settings.json", "/settings.json", "/settings/"]:
+            self.request(path, 404)
+
+    def test_post_requires_ui_headers(self):
+        for headers in [(JSON,), (MARKER,), (MARKER, ("Content-Type", "text/plain")),
+                        (JSON, MARKER, ("Sec-Fetch-Site", "cross-site")),
+                        (JSON, MARKER, ("Sec-Fetch-Site", "same-site"))]:
+            with self.subTest(headers=headers):
+                self.request("/save", 403, {"autorun": True}, headers=headers)
+        self.request("/save", 413, b"", length=32769)
+        self.request("/save", 400, b'{"chat_key":"private-marker"')
+        self.assertFalse(settings.path().exists())
+
+    def test_secrets_never_returned_and_updates_are_scoped(self):
+        self.assertFalse(self.request("/settings")["settings"]["autorun"])
+        data = self.request("/save", payload={**CREDS, "music_username": "user", "volume": 58})
+        self.assertEqual(set(data["saved"]), settings.SECRETS)
+        self.assertTrue(settings.SECRETS.isdisjoint(data["settings"]))
+        self.assertEqual(self.request("/settings"), data)
+        self.assertEqual(stat.S_IMODE(settings.path().stat().st_mode), 0o600)
+        self.request("/save", payload={"volume": 22, "wake": settings.WORDS[-1]})
+        self.assertEqual(settings.load(), {**settings.DEFAULTS, **CREDS, "music_username": "user",
+                                           "volume": 22, "wake": settings.WORDS[-1]})
+        data = self.request("/save", payload={"chat_url": "https://example.org/v1", "asr_key": ""})
+        self.assertEqual(set(data["saved"]), {"tts_key", "music_password"})
+        self.assertEqual(settings.load()["chat_key"], "")
+        self.request("/save", payload={"music_username": "", "music_password": ""})
+        self.assertEqual(self.request("/settings")["saved"], ["tts_key"])
+
+    def test_rejected_settings_leave_previous_file_intact(self):
+        self.request("/save", payload={"volume": 24})
+        previous = settings.path().read_bytes()
+        for changes in [[], {"unknown": "private-marker"}, {"autorun": 1}, {"volume": True},
+                        {"volume": 0}, {"volume": 101}, {"mic": "x" * 2049}, {"wake": "unknown"},
+                        {"voice": "  "}, {"chat_key": "private-marker\n"},
+                        {"music_url": "https://example.org/?private-marker"},
+                        {"tts_url": "http://example.org/v1"}, {"music_password": "private-marker"}]:
+            with self.subTest(changes=changes):
+                self.request("/save", 400, changes)
+                self.assertEqual(settings.path().read_bytes(), previous)
+        with patch.object(settings.os, "replace", side_effect=OSError("private-marker")):
+            self.request("/save", 500, {"chat_key": "private-marker"})
+        self.assertEqual(list(self.config.iterdir()), [settings.path()])
+        self.assertEqual(settings.path().read_bytes(), previous)
+
+    def test_microphone_controls_and_corrupt_settings(self):
+        self.assertFalse(self.request("/state")["running"])
+        self.assertTrue(self.request("/start", payload={})["running"])
+        self.request("/start", payload={})
+        self.spawn.assert_called_once()
+        self.request("/save", 400, {"volume": 4})
+        self.assertFalse(settings.path().exists())
+        self.assertFalse(self.request("/stop", payload={})["running"])
+        self.spawn.return_value.stdin.close.assert_called_once()
+        self.request("/save", payload={"volume": 4})
+        settings.path().write_text("private-marker")
+        self.request("/settings", 400)
+        self.request("/start", 400, {})
+        self.spawn.assert_called_once()
+
+    def test_device_and_bridge_failures_are_private(self):
+        self.devices.return_value.stdout = b'{"mic":["USB"]}'
+        self.assertEqual(self.request("/devices"), {"mic": ["USB"]})
+        self.devices.side_effect = subprocess.TimeoutExpired("private-marker", 10)
+        self.request("/devices", 400)
+        self.request("/ping", 400, {})
+        self.music.assert_not_called()
+        self.request("/save", payload={"music_username": "user", **CREDS})
+        self.music.return_value = b'{"subsonic-response":{"status":"ok"}}'
+        self.assertEqual(self.request("/ping", payload={}), {"ok": True})
+        self.music.assert_called_once_with("ping")
+        self.music.return_value = b"private-marker"
+        self.request("/ping", 400, {})
