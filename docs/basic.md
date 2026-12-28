@@ -6,7 +6,7 @@
 
 ## 通过音桥播放飞牛音乐
 
-[飞牛音乐应用说明](https://apps.apple.com/cn/app/id6775810689)介绍了曲库和播放功能。本次查阅[官方开放平台](https://developer.fnnas.com/llms.txt)未找到供第三方调用的曲库搜索、取流或播放器控制 API。1.1.0 开发版默认使用[内置音桥](../bridge/README.md)，复用社区项目[音桥](https://github.com/qianlipp/fn-music-bridge)的只读能力。一个请求启动一个本机进程，授权后通过飞牛音乐 Unix 套接字读取曲库。与独立 OpenSubsonic 服务共用曲目匹配、播放队列和音量控制。内置进程不提供播放器服务、其他协议、蓝牙、管理端口或多用户管理。见[安装与绑定](setup.md)和[接入方案调研](research.md)。
+[飞牛音乐应用说明](https://apps.apple.com/cn/app/id6775810689)介绍了曲库和播放功能。本次查阅[官方开放平台](https://developer.fnnas.com/llms.txt)未找到供第三方调用的曲库搜索、取流或播放器控制 API。1.1.3 全新安装默认使用[内置音桥](../bridge/README.md)，复用社区项目[音桥](https://github.com/qianlipp/fn-music-bridge)的只读能力。一个请求启动一个本机进程，授权后通过飞牛音乐 Unix 套接字读取曲库。与独立 OpenSubsonic 服务共用曲目匹配、播放队列和音量控制。内置进程不提供播放器服务、其他协议、蓝牙、管理端口或多用户管理。见[安装与绑定](setup.md)和[接入方案调研](research.md)。
 
 | 说法 | 行为 |
 | --- | --- |
