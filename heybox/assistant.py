@@ -10,11 +10,13 @@ from .harness import SpeakerHarness
 from .models import ModelError
 from .music import MusicError
 from .speech_text import make_speakable
+from .turns import Turn
 
 
 class Assistant:
     def __init__(self, config, player, status):
         self.models = settings.models(config)
+        self.local_asr = config["local_asr"]
         self.player = player
         self.status = status
         self.harness = SpeakerHarness(config, self.models, player, status)
@@ -34,21 +36,47 @@ class Assistant:
         self.status("正在回答")
         self.player.say(speech)
 
-    def turn(self, recorder):
-        self.player.duck = True
-        try:
+    def listen(self, recorder):
+        if self.local_asr:
+            self.status("正在聆听")
+            # Capture runs on its own callback. Keep every frame that arrives
+            # during the optional cue, including the beginning of a command.
+            if recorder.need_cue():
+                self.player.say(cue())
+        else:
+            # External ASR only receives speech captured after the cue.
             self.status("请在提示音后说话")
             self.player.say(cue())
             sleep(0.09)
             recorder.flush()
+
+    def turn(self, recorder):
+        self.player.duck = True
+        stats = Turn()
+        result = "处理失败"
+        try:
+            self.listen(recorder)
             audio = recorder.utterance()
+            stats.captured(recorder)
             if not audio:
+                result = "未收到语音"
                 return "没听清，请重新唤醒"
             self.status("正在识别")
-            self.execute(self.models.transcribe(audio))
+            text = self.models.transcribe(audio)
+            stats.recognized()
+            try:
+                self.execute(text)
+            finally:
+                stats.route = self.harness.route
+            result = "已处理"
         except AudioError as error:
+            result = "音频异常"
             return str(error)
         except (ModelError, MusicError) as error:
+            if isinstance(error, MusicError):
+                result = "音乐处理失败"
+            elif stats.route == "待识别":
+                result = "识别未完成"
             try:
                 self.player.say(cue(330))
             except AudioError:
@@ -58,6 +86,7 @@ class Assistant:
             sleep(0.15)
             recorder.flush()
             self.player.duck = False
+            stats.send(self.status, result)
         return ""
 
 
@@ -69,7 +98,8 @@ class LiveAudio:
         self.devices = devices
         self.player = Player(config["volume"])
         self.assistant = Assistant(config, self.player, status)
-        self.wake = Wake(config["wake"], boost=config["wake_boost"])
+        self.assistant.models.prepare_asr()
+        self.wake = Wake(config["wake"], boost=config["wake_boost"], keep_tail=config["local_asr"])
         self.recorder = Recorder()
         self.echo = None
         self._open(config, self.recorder)
@@ -114,13 +144,15 @@ class LiveAudio:
                 self.config = config
                 return True
             wake = self.wake
-            if changed.intersection({"wake", "wake_boost"}):
-                wake = Wake(config["wake"], boost=config["wake_boost"])
+            if changed.intersection({"wake", "wake_boost", "local_asr"}):
+                wake = Wake(config["wake"], boost=config["wake_boost"], keep_tail=config["local_asr"])
             elif changed - {"autorun", "volume"}:
                 wake.reset()
             assistant = self.assistant
             if changed - {"autorun", "volume", "wake", "wake_boost", "mic", "speaker", "duplex", "aec"}:
                 assistant = Assistant(config, self.player, self.status)
+                if "local_asr" in changed:
+                    assistant.models.prepare_asr()
         except Exception:
             return False  # Driver and provider exceptions may contain private configuration.
 
@@ -171,6 +203,8 @@ class LiveAudio:
         if announcement is not None:
             self.alert(announcement)
             return ""
+        if self.assistant.local_asr:
+            self.recorder.prime(self.wake)
         detail = self.assistant.turn(self.recorder)
         self.wake.reset()
         return detail

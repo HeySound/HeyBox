@@ -26,6 +26,9 @@ RATE = 16000
 FRAME = 320  # 20 ms of mono, signed 16-bit PCM
 MAX_FRAMES = 15 * RATE // FRAME
 OUTPUT_RATE = 48000
+# The bundled KWS Zipformer produces one result every 320 ms. The final
+# token is aligned to its *onset*, not the end of the spoken syllable.
+LOOKBACK = 24  # 480 ms, 15 KiB of PCM16 per local session
 
 
 class AudioError(RuntimeError):
@@ -46,10 +49,30 @@ def cue(freq=860):
     return wav((tone * 7500).astype("<i2").tobytes())
 
 
+_CUE_BASIS = np.exp((2j * math.pi * 860 / RATE) * np.arange(FRAME)).astype(np.complex64)
+_CUE_POLE = 2 * math.cos(2 * math.pi * 860 / RATE)
+
+
+def _cue_only(frame):
+    """Reject a narrow 860 Hz feedback tone, preserving speech mixed with it."""
+    x = np.frombuffer(frame, dtype="<i2").astype(np.float32)
+    power = float(x @ x)
+    if not power:
+        return False
+    fraction = 2 * abs(x @ _CUE_BASIS) ** 2 / (FRAME * power)
+    if fraction > 0.78:
+        return True
+    # A fade or partial first/last frame has lower whole-frame coherence.
+    # Check the tone's sample recurrence, not just its volume or duration.
+    residual = x[2:] - _CUE_POLE * x[1:-1] + x[:-2]
+    return fraction > 0.06 and float(residual @ residual) < 0.035**2 * power
+
+
 class Wake:
     boost = False  # The fixed-preset acoustic probe always uses the baseline.
+    keep_tail = False
 
-    def __init__(self, words, root=Path("models/kws"), *, boost=False):
+    def __init__(self, words, root=Path("models/kws"), *, boost=False, keep_tail=False):
         paths = {name: str(root / (name + ".onnx")) for name in ("encoder", "decoder", "joiner")}
         paths["tokens"] = str(root / "tokens.txt")
         if not all(Path(p).is_file() for p in paths.values()):
@@ -73,6 +96,7 @@ class Wake:
         except OSError:
             raise AudioError("无法创建唤醒词表，请检查应用临时目录权限") from None
         self.boost = boost
+        self.keep_tail = keep_tail
         self.words = frozenset(words)
         self.matched = None
         self.reset()
@@ -80,8 +104,45 @@ class Wake:
     def reset(self):
         self.stream = self.engine.create_stream()
         self._peak = 0.0
+        self._recent = deque(maxlen=LOOKBACK if self.keep_tail else 0)
+        self._tail = ()
+        self._ticks = 0
+
+    def take_tail(self):
+        """Hand the end of a confirmed wake to exactly one local command."""
+        frames, self._tail = self._tail, ()
+        return frames
+
+    def _command_tail(self, timestamps):
+        if not timestamps or not math.isfinite(timestamps[-1]) or timestamps[-1] < 0:
+            return ()
+        # sherpa resets its segment clock after long silence without exposing
+        # start_time in Python. Resets occur on a chunk boundary. With this
+        # model and one trailing blank the last token is 280..580 ms old.
+        # Unwrap within that one chunk, never relative to total uptime.
+        age = self._ticks - round(timestamps[-1] * RATE / FRAME)
+        if age < 0:
+            return ()
+        if age >= 14:
+            age = 14 + (age - 14) % 16
+        # Inspect the end of the final vowel after its first 80 ms. Leave
+        # one more 20 ms frame out if it is still prominent relative to the
+        # following audio. A fixed longer cut also erases weak consonants.
+        count = min(LOOKBACK, age - 4)
+        if count < 3 or len(self._recent) < count:
+            return ()
+        tail = tuple(self._recent)[-count:]
+        pcm = np.frombuffer(b"".join(tail), dtype="<i2").astype(np.float32)
+        power = (pcm.reshape(-1, FRAME) ** 2).mean(axis=1)
+        peak = power.max()
+        if power[0] < 0.04 * peak and power[1] > 0.25 * peak:
+            return tail  # A quiet onset directly followed by a strong vowel.
+        return tail[2 if power[0] > 0.25 * peak else 1:]
 
     def feed(self, frame):
+        if self.keep_tail:
+            self._recent.append(frame)
+            self._ticks += 1
         samples = np.frombuffer(frame, dtype="<i2").astype(np.float32)
         if self.boost and samples.size:
             # Only the keyword detector sees this gain. A 20 ms attack and
@@ -92,10 +153,19 @@ class Wake:
         self.stream.accept_waveform(RATE, samples / 32768)
         while self.engine.is_ready(self.stream):
             self.engine.decode_stream(self.stream)
-            result = self.engine.get_result(self.stream)
+            if self.keep_tail:
+                # The first read consumes a hit. Obtain text and timestamps
+                # together from the native result rather than reading twice.
+                hit = self.engine.keyword_spotter.get_result(self.stream)
+                result = hit.keyword.strip()
+            else:
+                result = self.engine.get_result(self.stream)
             if result:
+                tail = self._command_tail(hit.timestamps) if self.keep_tail else ()
                 self.reset()
                 self.matched = result if result in self.words else None
+                if self.matched:
+                    self._tail = tail
                 return self.matched is not None
         return False
 
@@ -105,6 +175,25 @@ class Recorder:
         self.q = queue.Queue(maxsize=60)
         self.pending = bytearray()
         self.echo = None
+        self._prefix = None
+        self._prompt = False
+        self._voiced_tail = 0
+        self.prefix_ms = 0
+
+    def prime(self, wake):
+        self.prefix_ms = 0
+        self._voiced_tail = 0
+        self._prefix = wake.take_tail()
+
+    def need_cue(self):
+        """Avoid speaking over a command already in progress."""
+        last = (self._prefix or ())[-5:]
+        vad = webrtcvad.Vad(2)
+        active = [vad.is_speech(f, RATE) and int(np.abs(
+            np.frombuffer(f, dtype="<i2").astype(np.int32)).max()) >= 100 for f in last]
+        self._prompt = sum(active[-4:]) < 3
+        self._voiced_tail = 0 if self._prompt else sum(active)
+        return self._prompt
 
     def capture(self):
         while True:
@@ -115,6 +204,10 @@ class Recorder:
                 pass  # Never block the audio thread during inference or playback.
 
     def flush(self):
+        self._prefix = None
+        self._prompt = False
+        self._voiced_tail = 0
+        self.prefix_ms = 0
         self.pending.clear()
         while True:
             try:
@@ -142,16 +235,35 @@ class Recorder:
     def speech_frames(self):
         """After wake only. Wait for real speech before exposing the pre-roll."""
         vad = webrtcvad.Vad(2)
-        lead, chunks = deque(maxlen=15), []
+        prefix, self._prefix = self._prefix, None
+        prompted, self._prompt = self._prompt, False
+        prior_voice, self._voiced_tail = self._voiced_tail, 0
+        lead = deque(prefix or (), maxlen=15 + len(prefix or ()))
+        chunks = []
         started = False
         voiced = quiet = 0
-        for index in range(MAX_FRAMES):
+        for index in range(MAX_FRAMES - len(lead) - (8 if prefix is not None else 0)):
             frame = self.frame()
+            if prompted and index < 18 and _cue_only(frame):
+                frame = bytes(FRAME * 2)
             speech = vad.is_speech(frame, RATE)
             if not started:
+                if index == 15 and prefix is not None:
+                    # A delayed second step only needs the normal 300 ms
+                    # onset buffer. Drop the old wake, even after a long tail.
+                    lead = deque(lead, maxlen=15)
                 lead.append(frame)
                 voiced = voiced + 1 if speech else 0
                 if voiced >= 3:
+                    # A short command can straddle the KWS result. Count up
+                    # to 100 ms of speech only if the next 60 ms also speak.
+                    if index == 2:
+                        voiced += prior_voice
+                    self.prefix_ms = 20 * min(len(prefix or ()), max(0, len(lead) - index - 1))
+                    # Provide left context to the streaming model without
+                    # retaining the wake phrase or adding wall-clock delay.
+                    if prefix is not None and index < 15:
+                        chunks.extend([bytes(FRAME * 2)] * 8)
                     chunks.extend(lead)
                     started = True
                 elif index >= 249:
@@ -167,6 +279,16 @@ class Recorder:
                 else:
                     yield frame
                 if quiet >= 36:
+                    if prefix is not None and chunks and index < 249:
+                        # A momentary sound is not the user's command. Keep
+                        # the original five-second deadline for actual speech.
+                        chunks.clear()
+                        lead = deque(maxlen=15)
+                        self.prefix_ms = 0
+                        started = False
+                        vad = webrtcvad.Vad(2)
+                        voiced = quiet = 0
+                        continue
                     return
 
     def utterance(self):

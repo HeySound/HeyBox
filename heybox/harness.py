@@ -16,12 +16,14 @@ COMMANDS = {
     "继续播放": "resume", "恢复播放": "resume", "继续放歌": "resume", "继续": "resume",
     "停止播放": "stop", "停止音乐": "stop", "停止": "stop", "关掉音乐": "stop", "别放了": "stop",
     "下一首": "next", "换一首": "next", "切歌": "next", "上一首": "prev",
+    "下一首歌": "next", "上一首歌": "prev", "换一首歌": "next",
     "暂停一下": "pause", "停一下": "pause", "音乐暂停": "pause", "继续放": "resume",
     "终止": "stop", "停歌": "stop", "别再放了": "stop", "不要放了": "stop", "不听了": "stop",
     "单曲循环": "repeat", "循环播放这首歌": "repeat", "列表循环": "loop",
     "取消单曲循环": "normal", "取消循环": "normal", "顺序播放": "normal",
     "放歌": "random", "放点音乐": "random", "来点音乐": "random", "播放音乐": "random",
     "随机播放": "random", "随机播放音乐": "random", "随便放点音乐": "random",
+    "播放点音乐": "random", "播放一首歌": "random", "播放歌曲": "random", "放一首歌": "random",
     "随便放首歌": "random", "随机放歌": "random", "放首歌": "random", "放音乐": "random",
 }
 
@@ -62,6 +64,7 @@ class SpeakerHarness:
 
     def __init__(self, config, models, player, status):
         self.mode = config["dialog"]
+        self.route = "本地指令"
         self.agent = settings.agent(config)
         self.models = models
         configured = config["music_mode"] == "builtin" or config["music_username"]
@@ -133,12 +136,14 @@ class SpeakerHarness:
             self.agent.reset()
 
     def handle(self, text, *, cancel=None, stream=False):
+        self.route = "本地指令"
         if cancel is not None and cancel.is_set():
             return
         now = monotonic()
         adjustment = parse_volume(text, followup=now < self._volume_until)
         self._volume_until = 0
         if adjustment:
+            self.route = "音乐控制"
             self._volume_until = now + 30
             return self.player.adjust_music(adjustment)
         phrase = "".join(text.split()).strip("，,。.！!？?")
@@ -156,6 +161,7 @@ class SpeakerHarness:
             return timer
         forecast = weather.parse(phrase)
         if forecast and (self.weather.default_city or self.mode == "off"):
+            self.route = "天气"
             if self.weather.default_city:
                 self.status("正在查询天气")
             return self.weather.report(*forecast)
@@ -166,11 +172,15 @@ class SpeakerHarness:
             return answer
         action, query = intent(text)
         if action != "chat":
+            self.route = ("随机点歌" if action == "random" else "曲库点歌"
+                          if action in {"play", "favorites", "playlist"} else "音乐控制")
             self._control(action, query, cancel=cancel)
             return
         if self.mode == "off":
+            self.route = "未匹配"
             return skills.GUIDANCE
         if self.agent:
+            self.route = "助手"
             question = re.sub(r"^问助手[\s，,。：:？！?!]*", "", query.strip())
             if not query.strip().startswith("问助手") or not any(c.isalnum() for c in question):
                 raise ModelError("向 OpenClaw 提问时请先说“问助手”")
@@ -180,6 +190,7 @@ class SpeakerHarness:
                 self.agent.reset()
                 return
             return answer
+        self.route = "AI 问答"
         self.status("正在思考")
         if stream:
             return self.models.reply_stream(query, cancel=cancel if cancel is not None else Event())

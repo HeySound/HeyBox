@@ -135,6 +135,12 @@ class Models:
                 timer.daemon = True
                 timer.start()
 
+    def prepare_asr(self):
+        """Load the local recognizer before announcing readiness. No network I/O."""
+        if self.local_asr:
+            from .local import recognizer
+            recognizer()
+
     def transcribe(self, wav: bytes) -> str:
         if self.local_asr:
             from .local import transcribe

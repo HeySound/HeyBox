@@ -154,15 +154,30 @@ class LiveAudioTest(unittest.TestCase):
     def test_wake_sensitivity_reload_keeps_the_session_and_streams(self):
         session = self.session()
         old = session.assistant, session.player.song, session.recorder
-        self.wake.assert_called_once_with(settings.WORDS, boost=False)
+        self.wake.assert_called_once_with(settings.WORDS, boost=False, keep_tail=True)
         for flag in (True, False):
             wake = session.wake
             self.load.return_value = dict(session.config, wake_boost=flag)
             self.assertTrue(session.reload())
-            self.wake.assert_called_with(settings.WORDS, boost=flag)
+            self.wake.assert_called_with(settings.WORDS, boost=flag, keep_tail=True)
             self.assertIsNot(wake, session.wake)
             self.assertEqual((session.assistant, session.player.song, session.recorder), old)
             self.open.assert_called_once()
+
+    def test_provider_change_discards_local_history_and_prepares_recognition(self):
+        session = self.session()
+        session.assistant.models.prepare_asr.assert_called_once_with()
+        for local in (False, True):
+            old = session.wake
+            self.load.return_value = dict(session.config, local_asr=local)
+            self.assertTrue(session.reload())
+            self.wake.assert_called_with(settings.WORDS, boost=False, keep_tail=local)
+            self.assertIsNot(session.wake, old)
+            self.assertEqual(session.assistant.local_asr, local)
+            session.recorder.flush.assert_called_with()
+            session.assistant.models.prepare_asr.assert_called_once_with()
+        self.assertEqual(session.recorder.flush.call_count, 2)
+        self.open.assert_called_once()
 
     def test_staged_settings_preserve_playback_and_reset_changed_services(self):
         session = self.session()

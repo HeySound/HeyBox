@@ -20,7 +20,8 @@ class Preview(server.Worker):
     def status(self):
         if self.probe is not None:
             return super().status()
-        return dict(self.message, running=self.active, revision=self.revision, wake_count=self.wake_count)
+        return dict(self.message, running=self.active, revision=self.revision, wake_count=self.wake_count,
+                    turns=self.turns if self.active else [])
 
     def sound_info(self, payload):
         return {"mic": dict(percent=65, muted=False, db=-10.1),
@@ -129,6 +130,12 @@ class Handler(server.Handler):
             }[data["mode"]]
             worker.active = not text
             worker.wake_count = 2 if data["mode"] == "woken" else 0
+            worker.turns = [
+                dict(number=2, route="随机点歌", result="已处理", prefix_ms=280, capture_ms=1320,
+                     finish_ms=38, total_ms=1630),
+                dict(number=1, route="待识别", result="未收到语音", prefix_ms=0, capture_ms=5000,
+                     finish_ms=0, total_ms=5000),
+            ] if worker.wake_count else []
             worker.message = {"state": state, "detail": text}
             return worker.status()
         return super().action(route, data)

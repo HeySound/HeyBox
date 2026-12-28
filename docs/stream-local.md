@@ -2,6 +2,14 @@
 
 本地语音由 NAS 上的 CPU 处理。识别逐帧解码，合成按短句输出。二者都复用 [已随包提供的模型](dependencies.md)，无需在 NAS 上下载权重、安装 GPU 驱动或填写服务商密钥。
 
+## 唤醒词和指令连说
+
+1.1.4 候选版在开启麦克风时预加载内置识别器。基础模式和 AI 模式都可以使用。参考 [Linux Voice Assistant 的唤醒处理](https://github.com/OHF-Voice/linux-voice-assistant/blob/main/docs/behavior.md)，把开始接收指令与提示音播放解耦。无论是否跳过提示音，都保留这段时间到达的麦克风数据。外接识别沿用提示音后的收音边界。
+
+本机关键词检测使用 20 毫秒一帧的音频。识别为本地时，循环缓冲保留最近 24 帧，未应用唤醒增强增益。命中时一次读取关键词及其时间戳，估计最后一个音节的位置。当前锁定模型以 320 毫秒为一块，[sherpa-onnx 的关键词实现](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/csrc/keyword-spotter-transducer-impl.h)可能在长静音后重设分段时钟。因此只在一个块内折算尾音位置，时间戳缺失时放弃回填。若替换模型或改动尾部空白参数，需重测这一估计。
+
+从最后一个音节的时间戳起预留约 100 毫秒，尾音较强时增加 20 毫秒，出现弱起音紧接强元音时减少 20 毫秒。检测到连续说话时省略提示音。若命中后的头 60 毫秒仍有语音，先前连续的最多 100 毫秒可计入有效语音长度。仅凭缓冲中的声音不会执行指令。若等待超过约 300 毫秒才开始说话，恢复平常的短缓冲。给识别器的首段静音填充只提供上下文，无需等待相应时长。切换识别服务或关闭麦克风会丢弃尚未使用的音频。
+
 ## 识别何时给出结果
 
 [中文 Zipformer 14M](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/zipformer-transducer-models.html#csukuangfj-sherpa-onnx-streaming-zipformer-zh-14m-2023-02-23-chinese) 使用 INT8 编码器、解码器和连接器。`local.transcribe_stream(frames, cancel=event, on_partial=callback)` 每轮新建一条 sherpa-onnx 在线流，直接接收 16 kHz 单声道小端 PCM16。录音端通常每 20 毫秒送入 320 个样本。模型一旦就绪就在下一帧到来前解码。

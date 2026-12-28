@@ -217,6 +217,21 @@ class DuplexTest(unittest.TestCase):
         self.models.speak_stream.assert_not_called()
         self.assertFalse(self.player.duck)
 
+    def test_turn_stats_separate_failed_recognition_from_bridge_failure(self):
+        self.recorder.prefix_ms = 260
+        self.questions = iter(["", "播放音乐"])
+        self.box.harness.music = Mock()
+        self.box.harness.music.random_songs.side_effect = duplex.MusicError("音桥超时")
+        self.assertIn("没有识别到指令", self.turn.run())
+        self.assertIn("音桥超时", self.turn.run())
+        reports = [call.args[1] for call in self.status.call_args_list if call.args[0] == "本轮统计"]
+        self.assertEqual([(r["route"], r["result"]) for r in reports],
+                         [("待识别", "识别未完成"), ("随机点歌", "音乐处理失败")])
+        self.assertNotIn("播放音乐", str(reports))
+        self.assertNotIn("音桥超时", str(reports))
+        self.models.reply_stream.assert_not_called()
+        self.box.harness.music.random_songs.assert_called_once_with()
+
 
 class LiveDuplexTest(unittest.TestCase):
     def test_echo_receives_final_output_and_can_be_detached_without_reopening(self):

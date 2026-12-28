@@ -23,7 +23,7 @@ FILES = {
         audio.py builtin_music.py cities.txt commands.txt devices.py duplex.py echo.py harness.py
         hermes-satellite-LICENSE.txt index.html keywords.txt local.py mic_check.py mixer.py models.py music.py
         music_check.py network.py online_asr.py probe.py server.py settings.py skills.py speech_text.py
-        stream_remote.py timers.py volume.py wakewords.py weather.py
+        stream_remote.py timers.py turns.py volume.py wakewords.py weather.py
     """),
     "app/notices": ("docs/notices", """
         LGPL-2.1.txt README.txt kaldi-LICENSE.txt libffi-LICENSE.txt onnxruntime-LICENSE.txt

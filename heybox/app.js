@@ -289,6 +289,26 @@ function markDirty(event) {
 form.addEventListener("input", markDirty);
 form.addEventListener("change", markDirty);
 
+function paintTurns(turns) {
+  $("turnCount").textContent = turns.length ? "· " + turns.length + " 轮" : "· 暂无";
+  $("turnList").replaceChildren(...turns.map(row => {
+    const line = document.createElement("li");
+    const result = row.route === "未匹配" && row.result === "已处理" ? "已提示重说" : row.result;
+    line.textContent = "第 " + row.number + " 次 · " + (row.route === "待识别" ? "" : row.route + " · ") + result;
+    const timing = document.createElement("span");
+    const stats = [["补回开头", row.prefix_ms], ["收音", row.capture_ms]];
+    if (row.route !== "待识别") stats.push(["收音后识别", row.finish_ms]);
+    stats.push(["全程", row.total_ms]);
+    for (const [label, ms] of stats) {
+      const value = document.createElement("span");
+      value.textContent = label + " " + ms + " ms";
+      timing.append(value);
+    }
+    line.append(timing);
+    return line;
+  }));
+}
+
 function paint() {
   if (!current) return;
   const [phase, gain] = current.state.split(" · ");
@@ -310,14 +330,17 @@ function paint() {
   if ($("active").textContent !== title) $("active").textContent = title;
   $("helptext").textContent = failed ? (running ? "请查看下方提示" : "检查连接后重试") :
     !running ? "先开启麦克风，等显示「等待唤醒」再说话" :
-    listening ? "说" + spoken + "唤醒" :
+    listening ? "说" + spoken + (saved?.settings.local_asr ? "，可直接说指令" : "唤醒") :
     current.mic_check ? "临时收音，结束后自动关麦" :
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
+    phase === "正在聆听" ? "请说指令，说完稍停即可" :
     starting ? "正在连接麦克风和音箱" : current.testing ? "低音量录放和固定问题测试" :
     saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
   $("examples").textContent = "先开启麦克风，显示「等待唤醒」后说" + spoken +
-    "。听到提示音后再说指令。没有反应时，关麦后到「设备与连接」做麦克风自检。";
+    (saved?.settings.local_asr && words.length ? "。可以连说「" + words[0] + "播放音乐」，也可以等提示音后再说。连说时可能省略提示音。" :
+      "。外接识别请等提示音结束再说指令。") + "没有反应时，关麦后到「设备与连接」做麦克风自检。";
+  paintTurns(current.turns || []);
   $("detail").textContent = current.detail || "";
   $("detail").hidden = !current.detail;
   controls();

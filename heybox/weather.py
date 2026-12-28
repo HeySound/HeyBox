@@ -42,6 +42,7 @@ def parse(text):
         return
     # The streaming recognizer can repeat 天 at the boundary of 今天 + 天气.
     text = re.sub(r"([今明后])天{3,5}气", r"\1天天气", text)
+    text = re.sub(r"^天{2,5}气", "天气", text)
     match = _REQUEST.fullmatch(text.replace("，", "").replace(",", ""))
     if not match:
         return

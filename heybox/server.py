@@ -15,6 +15,7 @@ from time import monotonic
 from . import builtin_music, mixer, network, settings, weather
 from .models import ModelError
 from .music import MusicError
+from .turns import valid_turn
 from .wakewords import WakeWordError
 
 PREFIX = "/app/heybox"
@@ -66,6 +67,7 @@ class Worker:
         self.mic_reading = None
         self.mic_id = None
         self.wake_count = 0
+        self.turns = []
         self.message = {"state": "麦克风已关闭", "detail": ""}
         self.lock = threading.RLock()
         # Serialize editors without holding the stdout reader's lock during an audio change.
@@ -86,6 +88,7 @@ class Worker:
                         "detail": "", "testing": True}
             running = self.process is not None and self.process.poll() is None
             return {**self.message, "running": running, "revision": self.revision,
+                    "turns": list(self.turns) if running else [],
                     "wake_count": self.wake_count if running else 0}
 
     def public(self):
@@ -412,6 +415,12 @@ class Worker:
             for line in child.stdout:
                 try:
                     data = json.loads(line)
+                    if isinstance(data, dict) and set(data) == {"turn"}:
+                        with self.lock:
+                            if child is self.process and valid_turn(data["turn"]):
+                                self.turns.insert(0, {**data["turn"], "number": self.wake_count})
+                                del self.turns[12:]
+                        continue
                     if (isinstance(data, dict) and set(data) == {"applied"}
                             and type(data["applied"]) is bool):
                         self._ack(child, data["applied"])
@@ -426,7 +435,7 @@ class Worker:
                         self._clear_start_timer()
                         # Both live turn implementations emit this once per
                         # accepted wake. Timers and diagnostics use other states.
-                        if data["state"] == "请在提示音后说话":
+                        if data["state"] in ("正在聆听", "请在提示音后说话"):
                             self.wake_count += 1
                         self.message = data
         child.wait()
@@ -440,6 +449,7 @@ class Worker:
                     child.stdin.close()
                 self.process = None
                 self.wake_count = 0
+                self.turns.clear()
 
     def _clear_start_timer(self):
         if self.start_timer is not None:
@@ -462,6 +472,7 @@ class Worker:
                                      stderr=subprocess.DEVNULL)
             self.process = child
             self.wake_count = 0
+            self.turns.clear()
             self.message = {"state": "正在打开设备", "detail": ""}
             self._clear_start_timer()
             self.start_timer = threading.Timer(20, self._start_expired, args=(child,))
@@ -479,6 +490,7 @@ class Worker:
             self._clear_start_timer()
             child, self.process = self.process, None
             self.wake_count = 0
+            self.turns.clear()
             self.message = {"state": "麦克风已关闭", "detail": ""}
             if child is not None:
                 self._ack(child, False)

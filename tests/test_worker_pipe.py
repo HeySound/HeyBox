@@ -1,5 +1,6 @@
 """Exercise the worker control protocol over anonymous pipes without launching audio."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 import select
 import subprocess
@@ -151,6 +152,26 @@ class WorkerPipeTest(unittest.TestCase):
             with self.assertRaises(PanelError):
                 self.worker.reload()
             wait.assert_not_called()
+
+    def test_bounded_anonymous_turns_drop_sensitive_fields_and_expire_on_stop(self):
+        child = self.child()
+        turn = dict(route="随机点歌", result="已处理", prefix_ms=280,
+                    capture_ms=1200, finish_ms=30, total_ms=1600)
+        event = '{"state":"正在聆听","detail":""}\n'.encode()
+        report = json.dumps({"turn": turn}).encode() + b"\n"
+        invalid = json.dumps({"turn": dict(turn, text="private")}).encode() + b"\n"
+        change = self.begin_reload(child)
+        child.reports.write((event + report) * 13 + invalid + b'{"applied":true}\n')
+        change.result(timeout=2)
+        self.assertEqual(self.worker.status()["turns"],
+                         [dict(turn, number=i) for i in range(13, 1, -1)])
+        self.worker.stop()
+        self.assertEqual(self.worker.status()["turns"], [])
+        self.child()
+        child.reports.write(event + report)
+        child.reports.close()
+        child.reader.result(timeout=2)
+        self.assertEqual(self.worker.status()["turns"], [])
 
     def test_wake_count_survives_short_turns_but_not_stop_or_stale_child(self):
         child = self.child()

@@ -10,6 +10,7 @@ from .audio import AudioError, MAX_FRAMES, OUTPUT_RATE, Player, cue
 from .models import ModelError
 from .music import MusicError
 from .speech_text import make_speakable
+from .turns import Turn
 
 
 class PromptStream:
@@ -118,6 +119,7 @@ class _Job:
         self.box = box
         self.words = words
         self.announcement = announcement
+        self.stats = Turn() if announcement is None else None
         self.cancel = threading.Event()
         self.frames = queue.Queue(maxsize=MAX_FRAMES + 1)  # One utterance and an end marker.
         self.output = PromptStream(self.cancel)
@@ -146,6 +148,7 @@ class _Job:
                 return
             if not text or not text.strip():
                 raise ModelError("没有识别到指令，请再试一次")
+            self.stats.recognized()
             # Only the owner thread publishes status. A late result from a
             # cancelled turn must not replace the current listening state.
             harness = self.box.harness
@@ -154,6 +157,7 @@ class _Job:
                 answer = harness.handle(text, cancel=self.cancel, stream=True)
             finally:
                 harness.status = previous
+                self.stats.route = harness.route
         if answer is None or self.cancel.is_set():
             return
         for sentence in _sentences(answer, self.words):
@@ -186,17 +190,21 @@ class DuplexTurn:
             self.active = job.future = worker.submit(job.produce)
 
     def _capture(self, job, worker):
-        self.box.status("正在提醒" if job.announcement is not None else "请在提示音后说话")
-        self.player.say(cue())
-        sleep(0.09)
-        self.recorder.flush()
         if job.announcement is not None:
+            self.box.status("正在提醒")
+            self.player.say(cue())
+            sleep(0.09)
+            self.recorder.flush()
             return True
+        if self.box.local_asr:
+            self.recorder.prime(self.wake)
+        self.box.listen(self.recorder)
         heard = False
         for frame in self.recorder.speech_frames():
             heard = True
             self._start(job, worker)
             job.frames.put_nowait(frame)
+        job.stats.captured(self.recorder)
         job.frames.put_nowait(None)
         return heard
 
@@ -230,16 +238,31 @@ class DuplexTurn:
                 while True:
                     job = _Job(self.box, self.wake.words, announcement)
                     completed = False
+                    result = "处理失败"
                     try:
                         if not self._capture(job, worker):
+                            result = "未收到语音"
                             return "没听清，请重新唤醒"
                         completed = self._monitor(job, worker)
+                        result = "已处理" if completed else "已打断"
                         if completed:
                             return ""
+                    except AudioError:
+                        result = "音频异常"
+                        raise
+                    except MusicError:
+                        result = "音乐处理失败"
+                        raise
+                    except ModelError:
+                        if job.stats is not None and job.stats.route == "待识别":
+                            result = "识别未完成"
+                        raise
                     finally:
                         if not completed:
                             job.cancel.set()
                             self.player.interrupt()
+                        if job.stats is not None:
+                            job.stats.send(self.box.status, result)
                     # Only a fresh keyword starts a replacement command.
                     announcement = None
         except AudioError as error:

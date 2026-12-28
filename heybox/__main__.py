@@ -5,7 +5,8 @@ import sys
 
 
 def report(state, detail=""):
-    print(json.dumps({"state": state, "detail": detail}), flush=True)
+    message = {"turn": detail} if state == "本轮统计" else {"state": state, "detail": detail}
+    print(json.dumps(message), flush=True)
 
 
 def applied(success):

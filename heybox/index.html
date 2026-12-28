@@ -207,7 +207,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.3</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.4</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -439,6 +439,11 @@
 </dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
   <div class="dialog-top"><h2 id="guideTitle">语音指南</h2><button class="round dismiss" type="button" aria-label="关闭语音指南"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+  <details class="turns">
+    <summary>最近的唤醒记录 <span id="turnCount"></span></summary>
+    <p>仅在内存保留最近 12 轮的处理阶段和耗时，关麦清空。不含录音或对话原文。</p>
+    <ol id="turnList"></ol>
+  </details>
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span><div><h3>先唤醒小飞</h3><p id="examples"></p></div></div>
   <div class="tip"><span class="tile chat-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 11.5c0 4.5-4.2 8-9.5 8a12 12 0 0 1-3.4-.4L3.7 21l.9-4.4a7 7 0 0 1-2.1-5.1c0-4.5 4.2-8 9.5-8s9.5 3.5 9.5 8Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.3"/></svg></span><div><h3>语音问答</h3><p id="example"></p></div></div>
   <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>连接音桥后说“播放”加歌名、“播放我的收藏”或“播放歌单”加名称。试试“声音大一点”“静音”“取消静音”“暂停音乐”“继续播放”“停止播放”。只控制本机音乐，提示音和回答保持启动音量。</p></div></div>

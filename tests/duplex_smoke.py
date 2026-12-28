@@ -15,14 +15,17 @@ SILENCE = bytes(audio.FRAME * 2)
 BLOCK = audio.OUTPUT_RATE * audio.FRAME // audio.RATE
 
 
-def check(folder):
+def check(folder, *, joined=False):
     first, replacement = "你能做什么", "音乐静音"
     initial, interrupt = "你好小飞", "小飞小飞"
     samples = {text: frames(render(text, folder)) for text in (initial, first, interrupt, replacement)}
+    if joined:
+        samples[interrupt] = samples[replacement] = frames(render(interrupt + replacement, folder))
     config = dict(settings.DEFAULTS, duplex=True, aec=False, local_asr=True, local_tts=True, dialog="off")
     with ExitStack() as stack:
         stack.enter_context(patch.object(assistant, "open_devices"))
-        session = assistant.LiveAudio(config, lambda *_: None, stack)
+        reports = []
+        session = assistant.LiveAudio(config, lambda *args: reports.append(args), stack)
         wake, player, recorder = session.wake, session.player, session.recorder
         output, capture = player.playback(), recorder.capture()
         next(output)
@@ -78,9 +81,14 @@ def check(folder):
         assert audible and wake.matched == interrupt
         assert tokens[0].is_set() and not tokens[1].is_set()
         assert player.music_level() == "已静音" and not player.duck and player.prompt is None
-        print(f"{initial} → {first} → 播报 {audible} 个非静音帧 → {interrupt} 打断 → {replacement}，通过")
+        stats = [event[1] for event in reports if event[0] == "本轮统计"]
+        assert [item["result"] for item in stats] == ["已打断", "已处理"]
+        if joined:
+            assert stats[-1]["prefix_ms"] > 0
+        print(f"{initial} → {first} → 播报 {audible} 个非静音帧 → {interrupt} 打断 → {replacement}，连说={joined}，通过")
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         check(folder)
+        check(folder, joined=True)

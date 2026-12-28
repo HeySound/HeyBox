@@ -204,7 +204,7 @@ class AssistantTest(unittest.TestCase):
         self.assertIn("识别失败", self.box.turn(self.recorder))
         self.assertFalse(self.player.duck)
         self.assertTrue(self.player.paused)
-        self.assertEqual(self.recorder.flush.call_count, 4)
+        self.assertEqual(self.recorder.flush.call_count, 2)  # Only at the end of each turn.
         self.models.reply.assert_not_called()
 
     def test_broken_output_does_not_retry_or_mask_failure(self):
@@ -236,7 +236,8 @@ class AssistantTest(unittest.TestCase):
         self.models.reply.assert_called_once_with("什么是声波？")
         self.models.speak.assert_called_once_with("声波是机械波。")
         self.player.say.assert_called_with(self.models.speak.return_value)
-        self.assertEqual(self.recorder.flush.call_count, 2)
+        self.assertEqual(self.recorder.flush.call_count, 1)
+        self.recorder.prime.assert_called_once_with(wake.return_value)
         self.assertIs(self.player.song, song)
         self.assertFalse(self.player.duck or self.player.paused)
         self.music.search.assert_not_called()
