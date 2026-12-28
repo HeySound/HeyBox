@@ -120,13 +120,16 @@ class Handler(server.Handler):
             return {"ok": True}
         if route == "/preview":
             worker = self.server.worker
+            if data["mode"] == "library":
+                worker.bound = True
+                return worker.status()
             state, text = {
-                "woken": ("等待唤醒 · 音乐35%", ""),
+                "woken": ("等待唤醒 · 音乐35% · 已释放音箱", ""),
                 "playing": ("正在播放音乐 · 音乐25%", ""),
-                "paused": ("音乐已暂停 · 音乐25%", ""),
+                "paused": ("音乐已暂停 · 音乐25% · 已释放音箱", ""),
                 "speaking": ("正在回答", ""),
                 "error": ("未启动", "找不到已选音频设备，请重新选择"),
-                "idle": ("等待唤醒 · 音乐35%", ""),
+                "idle": ("等待唤醒 · 音乐35% · 已释放音箱", ""),
             }[data["mode"]]
             worker.active = not text
             worker.wake_count = 2 if data["mode"] == "woken" else 0

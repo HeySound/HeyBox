@@ -4,7 +4,7 @@
 
 ## 唤醒词和指令连说
 
-1.1.4 候选版在开启麦克风时预加载内置识别器。基础模式和 AI 模式都可以使用。参考 [Linux Voice Assistant 的唤醒处理](https://github.com/OHF-Voice/linux-voice-assistant/blob/main/docs/behavior.md)，把开始接收指令与提示音播放解耦。无论是否跳过提示音，都保留这段时间到达的麦克风数据。外接识别沿用提示音后的收音边界。
+从 1.1.4 起，在开启麦克风时预加载内置识别器。基础模式和 AI 模式都可以使用。参考 [Linux Voice Assistant 的唤醒处理](https://github.com/OHF-Voice/linux-voice-assistant/blob/main/docs/behavior.md)，把开始接收指令与提示音播放解耦。无论是否跳过提示音，都保留这段时间到达的麦克风数据。外接识别沿用提示音后的收音边界。
 
 本机关键词检测使用 20 毫秒一帧的音频。识别为本地时，循环缓冲保留最近 24 帧，未应用唤醒增强增益。命中时一次读取关键词及其时间戳，估计最后一个音节的位置。当前锁定模型以 320 毫秒为一块，[sherpa-onnx 的关键词实现](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/csrc/keyword-spotter-transducer-impl.h)可能在长静音后重设分段时钟。因此只在一个块内折算尾音位置，时间戳缺失时放弃回填。若替换模型或改动尾部空白参数，需重测这一估计。
 

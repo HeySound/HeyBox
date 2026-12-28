@@ -96,7 +96,8 @@ class LiveAudioTest(unittest.TestCase):
             self.enterContext(patch.object(settings, name, side_effect=lambda _: Mock()))
         self.open = self.enterContext(patch.object(assistant, "open_devices", side_effect=self.connect))
 
-    def connect(self, stack, config, recorder, player):
+    def connect(self, stack, config, recorder, player, *, on_demand=False):
+        self.assertTrue(on_demand)
         device = config["mic"], config["speaker"]
         self.events.append(("open", device))
         stack.callback(self.events.append, ("close", device))

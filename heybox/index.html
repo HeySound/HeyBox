@@ -207,7 +207,7 @@
       <output id="level" for="volume"></output>
     </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.4</span></div>
+  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.5</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -449,6 +449,11 @@
   <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>连接音桥后说“播放”加歌名、“播放我的收藏”或“播放歌单”加名称。试试“声音大一点”“静音”“取消静音”“暂停音乐”“继续播放”“停止播放”。只控制本机音乐，提示音和回答保持启动音量。</p></div></div>
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></span><div><h3>天气与定时</h3><p>保存天气城市后问“明天会下雨吗”。还可以说“五分钟倒计时”“明天早上八点的闹钟”“半小时后停歌”或“取消定时停歌”。关闭麦克风或重启服务会清除定时。</p></div></div>
   <div class="tip"><span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span><div><h3>设备与网络</h3><p>切换音频设备时播放会短暂停顿。指定网卡可为局域网和云端服务选择 IPv4 源地址。IPv6 请选自动。127.0.0.1 始终指向 NAS 本机。</p></div></div>
+  <button type="button" id="planned" disabled aria-disabled="true">
+    <span>待完善功能</span><span>暂未开放</span>
+    <small>免唤醒接话、统一语音模型、本地逐块语音合成</small>
+  </button>
+  <p>待机或暂停音乐后，HeyBox 会释放音箱。其他应用正在播放时，请先暂停它们再使用语音播报。</p>
   <p>开启麦克风前请告知在场人员。关闭网页不会停止监听，请用“关闭麦克风”停止。</p>
 </dialog>
 </body>

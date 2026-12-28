@@ -311,7 +311,10 @@ function paintTurns(turns) {
 
 function paint() {
   if (!current) return;
-  const [phase, gain] = current.state.split(" · ");
+  const [phase, gain, output] = current.state.split(" · ");
+  if (!$("deviceInfo").classList.contains("warning"))
+    $("deviceInfo").textContent = current.running && output === "已释放音箱"
+      ? "本机唤醒 · 已释放音箱" : "唤醒词在本机识别";
   running = current.running;
   const failed = !!current.detail || ["未启动","运行中断","连接中断"].includes(phase);
   const listening = phase === "等待唤醒";
@@ -335,7 +338,7 @@ function paint() {
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
     phase === "正在聆听" ? "请说指令，说完稍停即可" :
-    starting ? "正在连接麦克风和音箱" : current.testing ? "低音量录放和固定问题测试" :
+    starting ? "正在连接麦克风" : current.testing ? "低音量录放和固定问题测试" :
     saved?.settings.duplex ? "再说唤醒词即可打断" : "完成后将恢复监听";
   $("examples").textContent = "先开启麦克风，显示「等待唤醒」后说" + spoken +
     (saved?.settings.local_asr && words.length ? "。可以连说「" + words[0] + "播放音乐」，也可以等提示音后再说。连说时可能省略提示音。" :
@@ -409,6 +412,7 @@ async function refreshDevices() {
   summaries();
   $("deviceInfo").classList.toggle("warning", !!warnings.length);
   $("deviceInfo").textContent = warnings.join("。") || "唤醒词在本机识别";
+  paint();
 }
 async function task(action) {
   if (busy) return;

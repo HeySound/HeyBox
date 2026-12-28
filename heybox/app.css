@@ -98,6 +98,10 @@ dialog::backdrop{background:#0d193954;-webkit-backdrop-filter:blur(5px);backdrop
 .dialog-top h2{font-size:22px;margin:0}
 .dialog-top button{background:var(--paper)}
 .tip{gap:14px;margin:18px 0;align-items:flex-start}
+#planned:disabled{width:100%;display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:14px 16px;background:var(--paper);border-radius:16px;color:var(--sub);text-align:left;opacity:1;transform:none;pointer-events:none}
+#planned span:first-child{font-weight:600}
+#planned span+span{padding:2px 8px;border-radius:12px;background:var(--line);font-size:12px}
+#planned small{grid-column:1/-1;font-size:13px;line-height:1.55;white-space:normal;font-weight:400}
 .turns{background:var(--paper);border-radius:16px;padding:13px 16px;font-size:14px}
 .turns summary{cursor:pointer;font-weight:600}
 .turns summary span{color:var(--sub);font-weight:400}

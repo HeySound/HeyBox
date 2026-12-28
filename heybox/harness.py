@@ -216,7 +216,10 @@ class SpeakerHarness:
         if action in ("pause", "resume"):
             if not self._playing():
                 raise MusicError("当前没有可以控制的音乐")
-            self.player.paused = action == "pause"
+            if action == "pause":
+                self.player.paused = True
+            else:
+                self.player.resume()
             return
         if self.music is None:
             raise MusicError("请先配置飞牛音乐的音桥账号")

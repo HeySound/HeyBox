@@ -127,10 +127,17 @@ async function exercise(browser, width, height, scheme) {
     await wait("#active","等待唤醒");
     await page.request.post(link + "/preview",{headers:{"X-HeyBox":"1"},data:{mode:"woken"}});
     await wait("#status","唤醒 2 次");
+    await wait("#deviceInfo","已释放音箱");
     await page.evaluate(() => window.scrollTo(0,0));
     await shot("woken");
     await click("#help");
     await wait("#examples","播放音乐");
+    assert.equal(await el("#planned").count(),1);
+    assert.ok(await el("#planned").isDisabled());
+    assert.equal(await el("#planned").getAttribute("data-sheet"),null);
+    await el("#planned").evaluate(node => node.click());
+    assert.ok(await el("#guide").isVisible());
+    assert.equal(await el("dialog[open]").count(),1);
     await click("#guide .turns summary");
     await wait("#turnList","随机点歌");
     await wait("#turnList","280 ms");
@@ -144,6 +151,7 @@ async function exercise(browser, width, height, scheme) {
     await click(mobile ? "#mobileToggle" : "#toggle");
     await wait("#status","麦克风已关闭");
     assert.equal(await el("#turnList li").count(),0);
+    assert.doesNotMatch(await el("#deviceInfo").innerText(),/已释放/);
     assert.doesNotMatch(await el("#status").innerText(),/唤醒/);
     assert.deepEqual(errors,[]);
     console.log("OK",label);

@@ -91,7 +91,7 @@ class Assistant:
 
 
 class LiveAudio:
-    """Own one playback stream across configuration changes between turns."""
+    """Keep capture live and borrow the speaker only while producing sound."""
     def __init__(self, config, status, devices):
         self.config = config
         self.status = status
@@ -125,7 +125,7 @@ class LiveAudio:
 
     def _open(self, config, recorder):
         self.devices.callback(self._close_echo)
-        open_devices(self.devices, config, recorder, self.player)
+        open_devices(self.devices, config, recorder, self.player, on_demand=True)
         self._set_echo(config, recorder)
 
     def _reconnect(self, config):
@@ -221,6 +221,7 @@ def run(config, status, requests=None):
         prev = None
         detail = ""
         while True:
+            player.release_idle()
             if requests is not None and not requests.empty():
                 acknowledge = requests.get_nowait()
                 success = False
@@ -255,6 +256,8 @@ def run(config, status, requests=None):
             state = ("音乐已暂停" if player.paused else "正在读取歌曲" if harness.pending is not None
                      else "等待唤醒" if player.song is None else "正在播放音乐")
             state += " · 音乐" + player.music_level()
+            if player.output_released:
+                state += " · 已释放音箱"
             notice = detail
             if (not notice and session.config.get("duplex") and session.config.get("aec")
                     and (session.echo is None or not session.echo.active)):

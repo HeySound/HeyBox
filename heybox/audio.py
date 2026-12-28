@@ -1,6 +1,6 @@
 """One microphone and one output. Idle audio stays inside this process."""
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import io
 import math
 import os
@@ -308,6 +308,70 @@ class Player:
         self.finished = threading.Event()
         self.error = None
         self.echo = None
+        # Driver start/stop may synchronously invoke or join playback(). Never
+        # hold the callback lock across either operation.
+        self._driver = threading.Lock()
+        self._speaker = None
+        self._output = None
+        self._idle_since = None
+
+    def attach(self, stack, speaker):
+        """Bind a live session to a device name, not an exclusive PCM handle."""
+        self._speaker = speaker
+        stack.callback(self.detach)
+        if self.song is not None and not self.paused:
+            # Verify the new route during a live music handover, while ducked.
+            with self._playing():
+                pass
+
+    def detach(self):
+        with self._driver:
+            self._speaker = None
+            self._close_output()
+
+    @property
+    def output_released(self):
+        return self._speaker is not None and self._output is None
+
+    def _close_output(self):
+        output, self._output = self._output, None
+        self._idle_since = None
+        if output is not None:
+            output.close()
+
+    @contextmanager
+    def _playing(self):
+        with self._driver:
+            if self._speaker is not None and self._output is None:
+                try:
+                    # Re-resolve USB names after hotplug. Never substitute the
+                    # system default for a selected speaker that disappeared.
+                    options = device_options(devices()["speaker"], self._speaker)
+                    with ExitStack() as pending:
+                        output = pending.enter_context(ma.PlaybackDevice(
+                            sample_rate=OUTPUT_RATE, nchannels=2, **options))
+                        _start_output(output, self)
+                        self._output = pending.pop_all()
+                except (ma.MiniaudioError, OSError):
+                    raise AudioError("音箱被占用或不可用，请停止其他应用播放后重试") from None
+            self._idle_since = None
+            with self.lock:
+                yield
+
+    def release_idle(self):
+        """Called by the session owner, never by the audio callback."""
+        with self._driver:
+            if self._output is None:
+                return
+            with self.lock:
+                idle = self.prompt is None and (self.song is None or self.paused)
+            if not idle:
+                self._idle_since = None
+            elif self._idle_since is None:
+                self._idle_since = monotonic()
+            elif monotonic() - self._idle_since >= 0.30:
+                # Drain the last hardware buffers before releasing the PCM.
+                self._close_output()
 
     @staticmethod
     def decode(data):
@@ -318,9 +382,16 @@ class Player:
 
     def play(self, data):
         song = self.decode(data)
-        with self.lock:
+        with self._playing():
             self.finished.clear()
             self.song, self.paused = song, False
+
+    def resume(self):
+        if self.song is None:
+            self.paused = False  # A queued download opens output when it arrives.
+            return
+        with self._playing():
+            self.paused = False
 
     def stop(self):
         with self.lock:
@@ -349,7 +420,7 @@ class Player:
             self.echo = echo
 
     def start_prompt(self, source):
-        with self.lock:
+        with self._playing():
             self.done.clear()
             self.prompt = source
 
@@ -403,20 +474,29 @@ def device_options(available, selected, *, required=False):
     return dict(device_id=device_id(available.get(selected)), buffersize_msec=60, backends=BACKENDS)
 
 
-def open_devices(stack: ExitStack, config, recorder, player):
-    available = devices()
-    output_options = device_options(available["speaker"], config["speaker"])
-    input_options = device_options(available["mic"], config["mic"])
-    output = stack.enter_context(ma.PlaybackDevice(
-        sample_rate=OUTPUT_RATE, nchannels=2, **output_options))
-    mic = stack.enter_context(ma.CaptureDevice(
-        sample_rate=RATE, nchannels=1, **input_options))
+def _start_output(output, player):
     ready = threading.Event()
     playback = player.playback(ready)
     next(playback)
     output.start(playback)
     if not ready.wait(timeout=2):
         raise AudioError("音箱没有请求音频，请检查连接和权限")
+
+
+def open_devices(stack: ExitStack, config, recorder, player, *, on_demand=False):
+    available = devices()
+    output_options = device_options(available["speaker"], config["speaker"])
+    input_options = device_options(available["mic"], config["mic"])
+    if not on_demand:
+        output = stack.enter_context(ma.PlaybackDevice(
+            sample_rate=OUTPUT_RATE, nchannels=2, **output_options))
+    mic = stack.enter_context(ma.CaptureDevice(
+        sample_rate=RATE, nchannels=1, **input_options))
+    if on_demand:
+        player.attach(stack, config["speaker"])
+    else:
+        # Acoustic self-test requires verified playback before capture starts.
+        _start_output(output, player)
     capture = recorder.capture()
     next(capture)
     mic.start(capture)

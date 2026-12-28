@@ -4,10 +4,10 @@
 
 ## 1. 解压与校验
 
-在 macOS 或 Linux 的下载目录执行。下例使用 1.1.3，其他版本请按下载的文件名修改第一行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
+在 macOS 或 Linux 的下载目录执行。下例使用 1.1.5 预览工程，其他版本请按下载的文件名修改第一行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
 
 ```sh
-project=HeyBox-1.1.3-x86_64-fnpack-project
+project=HeyBox-1.1.5-x86_64-fnpack-project
 grep -F "  $project.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 tar -xzf "$project.tar.gz" &&
 cd "$project" &&
