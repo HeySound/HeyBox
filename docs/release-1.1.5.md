@@ -1,8 +1,8 @@
-# HeyBox 1.1.5 · 飞牛开发者预览
+# HeyBox 1.1.5 · 飞牛应用中心正式版
 
 **现在可以一口气说「你好小飞播放音乐」。** 在基础模式或 AI 模式保留内置中文识别，看到「等待唤醒」就能说。喜欢分两步说的话，等提示音结束再说指令也可以。外接识别仍从提示音后开始收音。
 
-适用于 Intel / AMD x86_64 飞牛 NAS，依赖应用中心的 Python 3.12。此版本供已登记设备预览，尚未提交审核。公开发行记录见 [GitHub Releases](https://github.com/HeySound/HeyBox/releases)。
+**2026 年 12 月 29 日已上线。** 在飞牛桌面打开「应用中心」，搜索 **HeyBox**，确认开发者 **HeySound** 后安装或更新。适用于 Intel / AMD x86_64 飞牛 NAS，要求 fnOS 1.1.3100 或以上及 Python 3.12。[飞牛官网](https://fnnas.com/) · [安装指南](setup.md) · [GitHub 发行工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)
 
 **本次验证**　已在一台飞牛 NAS 上从 1.1.4 升级，独立音桥两轮曲库检查均命中曲名并静音解码 3 秒，首次查询超时后自动重试成功。连说通过了合成语音回放，新版真人唤醒、实际出声及与 HeyPlay 切换音箱仍待现场验证。
 
