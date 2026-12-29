@@ -59,6 +59,31 @@ def valid_tone_report(data, *, limit=15, frames=76800):
                  or type(data["mixer_percent"]) is int and 0 <= data["mixer_percent"] <= 100))
 
 
+def valid_library_report(data, play):
+    """Reject unexpected metadata before passing diagnostics to the panel."""
+    flags = {"found", "searched", "decoded", "played"}
+    optional = {"retried", "retry_stage", "timings_ms"}
+    if (not isinstance(data, dict) or data.keys() - flags - optional != {"seconds"}
+            or not all(type(data.get(k)) is bool for k in flags)
+            or type(data.get("retried", False)) is not bool
+            or type(data["seconds"]) not in (float, int) or not 0 <= data["seconds"] <= 3
+            or (data["played"] and (not play or not data["decoded"]))
+            or (not data["found"] and (data["searched"] or data["decoded"]))):
+        return False
+    if "timings_ms" not in data:
+        return "retry_stage" not in data
+    times = data["timings_ms"]
+    required = {"session", "list"}
+    if data["found"]:
+        required.update(("search", "download", "decode"))
+    if not (isinstance(times, dict) and times.keys() == required
+            and all(type(ms) is int and 0 <= ms <= 65000 for ms in times.values())):
+        return False
+    if data.get("retried"):
+        return data.get("retry_stage") in ("list", "search") and data["retry_stage"] in times
+    return "retry_stage" not in data
+
+
 class Worker:
     def __init__(self):
         self.process = None
@@ -74,6 +99,9 @@ class Worker:
         self.edit = threading.Lock()
         self.testing_chat = threading.Lock()
         self.revision = token_hex(16)
+        # An explicit stop invalidates delayed start requests, even if the
+        # settings never changed. It must not invalidate an open settings form.
+        self.stops = 0
         self.applied = threading.Event()
         self.accepted = False
         self.pending = None
@@ -87,7 +115,7 @@ class Worker:
                 return {"running": True, "revision": self.revision, "state": "正在自检",
                         "detail": "", "testing": True}
             running = self.process is not None and self.process.poll() is None
-            return {**self.message, "running": running, "revision": self.revision,
+            return {**self.message, "running": running, "revision": self.revision, "stops": self.stops,
                     "turns": list(self.turns) if running else [],
                     "wake_count": self.wake_count if running else 0}
 
@@ -98,10 +126,7 @@ class Worker:
     def music_action(self, operation, payload):
         if operation in ("status", "certificate"):
             return builtin_music.manage(operation, payload)
-        # Do not queue a preview behind a configuration change or another preview.
-        if not self.edit.acquire(blocking=False):
-            raise PanelError("正在应用设置或检查音乐，请稍后再试")
-        try:
+        with self._reserve_edit():
             if operation in ("bind", "unbind"):
                 if self.status()["running"]:
                     raise PanelError("请先关闭麦克风并结束自检，再更改音乐绑定")
@@ -148,7 +173,6 @@ class Worker:
             if not child.returncode:
                 try:
                     result = json.loads(child.stdout)
-                    flags = {"found", "searched", "decoded", "played"}
                     if isinstance(result, dict) and result.keys() == {"error"} and isinstance(result["error"], str):
                         raise PanelError(result["error"])
                     if voice:
@@ -159,11 +183,7 @@ class Worker:
                         if valid_tone_report(result):
                             return result
                         raise PanelError("提示音测试未返回有效的输出状态")
-                    if (isinstance(result, dict) and result.keys() in (flags | {"seconds"}, flags | {"seconds", "retried"})
-                            and type(result.get("retried", False)) is bool
-                            and all(type(result[k]) is bool for k in flags)
-                            and type(result["seconds"]) in (float, int) and 0 <= result["seconds"] <= 3
-                            and (play or not result["played"])):
+                    if valid_library_report(result, play):
                         return result
                 except (ValueError, TypeError, RecursionError):
                     pass
@@ -172,8 +192,6 @@ class Worker:
             if tone:
                 raise PanelError("提示音测试未完成，请检查音箱连接、占用和播放权限")
             raise PanelError("曲库检查未完成，请检查音乐服务和解码环境")
-        finally:
-            self.edit.release()
 
     def test_chat(self, payload):
         """Use a fresh client for two fixed prompts. Do not disturb the audio worker."""
@@ -223,15 +241,25 @@ class Worker:
         return mixer.inspect(cfg)
 
     @contextmanager
-    def _start_check(self):
-        # Do not start recording later, after a different long operation finishes.
+    def _reserve_edit(self):
+        # Never queue an action behind a long diagnostic or a live reload.
         if not self.edit.acquire(blocking=False):
             raise PanelError("正在应用设置或检查音乐，请稍后再试")
         try:
-            with self.lock:
-                yield
+            yield
         finally:
             self.edit.release()
+
+    def start_from_panel(self, payload):
+        with self._reserve_edit(), self.lock:
+            # Empty requests come from an older, still-open panel.
+            if payload != {} and (not isinstance(payload, dict)
+                                  or type(payload.get("stops")) is not int
+                                  or payload != {"revision": self.revision, "stops": self.stops}):
+                raise PanelError("麦克风状态或设置已变化，请刷新后再开启")
+            settings.load()
+            self.start()
+            return self.status()
 
     def test_microphone(self, payload):
         """Publish numeric progress only while this one capture helper owns the mic."""
@@ -247,7 +275,7 @@ class Worker:
                     child.kill()
 
         try:
-            with self._start_check():
+            with self._reserve_edit(), self.lock:
                 if payload != {"revision": self.revision} or self.status()["running"]:
                     raise PanelError("请先关麦，刷新并核对已保存的麦克风")
                 cfg = settings.load()
@@ -312,7 +340,7 @@ class Worker:
             raise PanelError("已有测试正在进行")
         child = None
         try:
-            with self._start_check():
+            with self._reserve_edit(), self.lock:
                 if payload != {"revision": self.revision} or self.status()["running"]:
                     raise PanelError("请先关麦，刷新并核对已保存的设备设置")
                 cfg = settings.load()
@@ -376,7 +404,7 @@ class Worker:
     def update(self, data):
         if not isinstance(data, dict):
             raise PanelError("配置格式不正确")
-        with self.edit:
+        with self._reserve_edit():
             with self.lock:
                 if self.probe is not None:
                     raise PanelError("自检结束后再修改设置")
@@ -482,6 +510,7 @@ class Worker:
 
     def stop(self):
         with self.lock:
+            self.stops += 1
             if self.probe is not None:
                 self.probe.kill()
                 self.probe.wait()
@@ -643,9 +672,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/save":
             return worker.update(payload)
         if route == "/start":
-            with worker.edit:
-                settings.load()
-                worker.start()
+            return worker.start_from_panel(payload)
         elif route == "/stop":
             worker.stop()
         else:

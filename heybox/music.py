@@ -10,6 +10,7 @@ import socket
 import threading
 import unicodedata
 from dataclasses import dataclass
+from time import monotonic
 from urllib.parse import urlencode
 
 from . import network as outbound
@@ -29,7 +30,7 @@ class MusicTimeout(MusicError):
 
 
 class DownloadCancel:
-    """One per queued track. Never interrupt another request on the same Music client."""
+    """One per turn or queued track, never shared between concurrent requests."""
     def __init__(self, turn=None):
         self._turn = turn
         self._lock = threading.RLock()
@@ -61,6 +62,36 @@ class DownloadCancel:
             if self._socket is not None:
                 self._socket.close()
                 self._socket = None
+
+
+class CatalogReads:
+    """A single retry budget shared by all metadata reads in one command or test."""
+
+    def __init__(self, client, *, cancel=None, clock=monotonic, window=11):
+        self.client = client
+        self.cancel = cancel
+        self.clock = clock
+        self.started = clock()
+        self.window = window
+        self.retried = None
+
+    def read(self, method, *args):
+        # Do not retry session checks, transfers, authentication or audio output.
+        if method not in ("random_songs", "search", "favorites", "playlist"):
+            raise ValueError("非曲库查询")
+        operation = getattr(self.client, method)
+        options = {} if self.cancel is None else {"cancel": self.cancel}
+        if self.cancel is not None:
+            self.cancel.check()
+        try:
+            return operation(*args, **options)
+        except MusicTimeout:
+            if self.retried or self.clock() - self.started > self.window:
+                raise
+            if self.cancel is not None:
+                self.cancel.check()
+            self.retried = method
+        return operation(*args, **options)
 
 
 @dataclass(frozen=True)
@@ -212,24 +243,24 @@ class Music:
     def ping(self) -> None:
         _response(self._post("ping"))
 
-    def search(self, query: str, artist: str = "") -> list[Track]:
+    def search(self, query: str, artist: str = "", *, cancel=None) -> list[Track]:
         query = query.strip()
         if query.startswith("《") and query.endswith("》"):
             query = query[1:-1].strip()
         if not _key(query):
             return []
-        tracks = self._find(query, artist)
+        tracks = self._find(query, artist, cancel)
         # Prefer the literal title first. Many Chinese song titles contain 的.
         if not tracks and not artist:
             singer, _, title = query.partition("的")
             title = title.strip().strip("《》")
             if _key(singer) and _key(title):
                 keyword = singer if title in ("歌", "音乐", "歌曲") else title
-                tracks = self._find(keyword, singer)
+                tracks = self._find(keyword, singer, cancel)
         return tracks
 
-    def _find(self, query: str, artist: str) -> list[Track]:
-        body = self._post("search3", query=query, artistCount=0, albumCount=0, songCount=30)
+    def _find(self, query: str, artist: str, cancel) -> list[Track]:
+        body = self._post("search3", cancel=cancel, query=query, artistCount=0, albumCount=0, songCount=30)
         needle, singer = _key(query), _key(artist)
         tracks = []
         for track in _tracks(_items(body, "searchResult3", "song")):
@@ -243,17 +274,17 @@ class Music:
             needle not in _key(t.title),
         ))
 
-    def random_songs(self) -> list[Track]:
-        return _tracks(_items(self._post("getRandomSongs", size=30), "randomSongs", "song"))
+    def random_songs(self, *, cancel=None) -> list[Track]:
+        return _tracks(_items(self._post("getRandomSongs", size=30, cancel=cancel), "randomSongs", "song"))
 
-    def favorites(self) -> list[Track]:
-        return _tracks(_items(self._post("getStarred2", size=100), "starred2", "song"))
+    def favorites(self, *, cancel=None) -> list[Track]:
+        return _tracks(_items(self._post("getStarred2", size=100, cancel=cancel), "starred2", "song"))
 
-    def playlist(self, name: str) -> list[Track]:
+    def playlist(self, name: str, *, cancel=None) -> list[Track]:
         needle = _key(name)
         if not needle:
             return []
-        lists = _items(self._post("getPlaylists"), "playlists", "playlist")
+        lists = _items(self._post("getPlaylists", cancel=cancel), "playlists", "playlist")
         entries = [(item["id"], _key(item["name"])) for item in lists
                    if isinstance(item, dict) and _valid(item.get("name")) and _valid(item.get("id"))]
         matches = {key for key, title in entries if title == needle}
@@ -267,7 +298,7 @@ class Music:
             raise MusicError("有多个同名或同音歌单，请先在飞牛音乐里区分名称")
         if not matches:
             return []
-        return _tracks(_items(self._post("getPlaylist", id=matches.pop()), "playlist", "entry"))
+        return _tracks(_items(self._post("getPlaylist", id=matches.pop(), cancel=cancel), "playlist", "entry"))
 
     def download(self, track: Track, *, cancel: DownloadCancel | None = None) -> bytes:
         return self._post("stream", id=track.id, cancel=cancel)

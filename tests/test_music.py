@@ -64,8 +64,9 @@ class MusicTests(unittest.TestCase):
                                     (200, "audio/wav", audio.wav(bytes(4*16000*2)))])
         with TemporaryDirectory() as root, patch.dict(os.environ, TRIM_PKGETC=root):
             settings.path().write_text(json.dumps(old))
-            self.assertEqual(server.Worker().music_action("check", {}),
-                             dict(found=True, searched=True, decoded=True, seconds=3, played=False))
+            result = server.Worker().music_action("check", {})
+            self.assertEqual(set(result.pop("timings_ms")), {"session", "list", "search", "download", "decode"})
+            self.assertEqual(result, dict(found=True, searched=True, decoded=True, seconds=3, played=False))
             self.assertEqual(json.loads(settings.path().read_text()), old)
         self.assertEqual([call[0] for call in self.server.calls],
                          [f"/bridge/rest/{m}.view" for m in ("ping", "getRandomSongs", "search3", "stream")])

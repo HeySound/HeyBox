@@ -253,6 +253,22 @@ class PanelTest(unittest.TestCase):
                 self.worker.probe = None
             call.assert_called_once()
 
+    def test_music_timings_are_anonymous_bounded_and_stage_specific(self):
+        times = dict(session=3, list=8101, search=45, download=100, decode=2)
+        ok = dict(found=True, searched=True, decoded=True, seconds=3, played=False,
+                  retried=True, retry_stage="list", timings_ms=times)
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(ok).encode()
+        self.assertEqual(self.request("/music-check", payload={}), ok)
+        for change in ({"timings_ms": dict(times, track="private-marker")},
+                       {"timings_ms": dict(times, search=-1)}, {"timings_ms": dict(times, search=True)},
+                       {"timings_ms": dict(times, list=65001)}, {"timings_ms": {"list": 0}},
+                       {"timings_ms": None}, {"retried": False}, {"retry_stage": "download"},
+                       {"retry_stage": "private-marker"}, {"retry_stage": []}, {"found": False}):
+            with self.subTest(change=change):
+                self.devices.return_value.stdout = json.dumps({**ok, **change}).encode()
+                self.request("/music-check", 400, {})
+
     def test_music_preview_is_ephemeral_and_silent_by_default(self):
         result = dict(found=True, searched=True, decoded=True, seconds=3, played=False)
         self.devices.return_value.returncode = 0
@@ -670,6 +686,62 @@ class PanelTest(unittest.TestCase):
             self.request("/save", 500, {"chat_key": "private-marker"})
         self.assertEqual(list(self.config.iterdir()), [settings.path()])
         self.assertEqual(settings.path().read_bytes(), previous)
+
+    def test_no_queued_start_after_stop_during_a_long_operation(self):
+        # Hold the same reservation as the music diagnostic. A late start could
+        # otherwise open the microphone after another tab already stopped it.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.worker.edit:
+                future = pool.submit(self.request, "/start", 400, {})
+                self.assertFalse(self.request("/stop", payload={})["running"])
+                self.assertIn("稍后", future.result(timeout=1)["error"])
+        self.spawn.assert_not_called()
+
+    def test_start_checks_saved_route_and_stop_counter_independently(self):
+        def ticket():
+            state = self.request("/state")
+            return {k: state[k] for k in ("revision", "stops")}
+
+        old = ticket()
+        self.request("/save", payload={"volume": 17})
+        self.request("/start", 400, old)
+        current = ticket()
+        self.request("/stop", payload={})
+        self.assertEqual(current["revision"], ticket()["revision"])
+        self.request("/start", 400, current)
+        self.request("/start", 400, dict(ticket(), stops=True))
+        self.request("/start", 400, dict(ticket(), extra=1))
+        self.spawn.assert_not_called()
+        self.assertTrue(self.request("/start", payload=ticket())["running"])
+        self.request("/stop", payload={})
+
+    def test_stop_wins_over_simultaneous_starts_with_the_same_ticket(self):
+        # Four open panels may all have read the same state. A start can win
+        # the lock first, but it must never outlive a stop for that snapshot.
+        def send(gate, ticket, stop):
+            gate.wait(timeout=5)
+            if stop:
+                self.worker.stop()
+                return
+            try:
+                self.worker.start_from_panel(ticket)
+            except server.PanelError:
+                pass  # Already stopped or another start has the reservation.
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for i in range(25):
+                gate = threading.Barrier(5)
+                state = self.worker.status()
+                ticket = {k: state[k] for k in ("revision", "stops")}
+                jobs = [pool.submit(send, gate, ticket, n == i % 5) for n in range(5)]
+                for job in jobs:
+                    job.result(timeout=10)
+                final = self.worker.status()
+                self.assertFalse(final["running"])
+                self.assertEqual(final["stops"], ticket["stops"] + 1)
+                self.assertIsNone(self.worker.start_timer)
+                with self.assertRaises(server.PanelError):
+                    self.worker.start_from_panel(ticket)
 
     def test_microphone_controls_and_corrupt_settings(self):
         self.assertFalse(self.request("/state")["running"])

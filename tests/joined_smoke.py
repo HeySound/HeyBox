@@ -27,7 +27,9 @@ def replay(pcm, *, words=None, duplex=True, mode="model", aec=True):
     with ExitStack() as stack:
         stack.enter_context(patch.object(assistant, "open_devices"))
         music = stack.enter_context(patch.object(settings, "music")).return_value
-        music.random_songs.return_value = [Track("1", "测试曲目", "测试")]
+        tracks = [Track("1", "测试曲目", "测试"), Track("2", "测试曲目二", "测试")]
+        for method in ("random_songs", "search", "favorites", "playlist"):
+            getattr(music, method).return_value = tracks
         music.download.return_value = audio.wav(bytes(32000))
         session = assistant.LiveAudio(config, lambda *args: reports.append(args), stack)
         harness = session.assistant.harness
@@ -76,7 +78,13 @@ def replay(pcm, *, words=None, duplex=True, mode="model", aec=True):
                 break
         else:
             return None, "missed", {}
-        player.play(audio.wav(bytes(32000)))  # A controllable silent song, ducked during the turn.
+        # Seed a two-track queue using the real player, then count actions for
+        # this wake only. Both tracks are silent in-memory fixtures.
+        harness._control("random", "")
+        music.reset_mock()
+        voice = stack.enter_context(patch.object(
+            session.assistant.models, "speak_stream", wraps=session.assistant.models.speak_stream))
+        level = player.music_level()
         error = session.converse()
         metrics = [item[1] for item in reports if item[0] == "本轮统计"]
         assert handled.call_count <= 1
@@ -93,6 +101,12 @@ def replay(pcm, *, words=None, duplex=True, mode="model", aec=True):
             route = "pause"
         elif player.song is None:
             route = "stop"
+        elif harness.index == 1 and music.download.called:
+            route = "next"
+        elif player.music_level() != level:
+            route = "volume"
+        elif voice.called and "测试曲目" in voice.call_args.args[0]:
+            route = "title"
         elif "时间" in text or "几点" in text:
             route = "clock"
         else:
@@ -128,6 +142,39 @@ def alignment(folder):
         print(command, "OK", 16 * len(settings.WORDS), flush=True)
 
 
+def phrasing(folder):
+    """Exercise the model and the action, including phrases that must not play."""
+    for command, expected in (
+        ("播放音乐", "music"), ("我想听音乐", "music"), ("我想听歌", "music"),
+        ("放一些音乐", "music"), ("播放一首音乐", "music"), ("播放音乐吧", "music"),
+        ("请给我放一首歌曲", "music"), ("随便放点歌", "music"), ("随机播放一首歌", "music"),
+        ("放首歌听听", "music"), ("播放一下音乐", "music"),
+        ("来首歌", "music"), ("来点音乐", "music"), ("音乐暂停一下", "pause"),
+        ("查询时间", "clock"), ("请问现在几点了", "clock"), ("报一下现在的时间", "clock"),
+        ("下一首", "next"), ("换首歌", "next"), ("音量小一点", "volume"),
+        ("现在播放的是什么", "title"),
+        ("不要播放音乐", "chat"), ("播放音乐是什么意思", "chat"),
+        ("我想听一个故事", "chat"), ("听音乐有什么好处", "chat"),
+    ):
+        for word in settings.WORDS:
+            text, route, report = replay(render(word + command, folder))
+            print(word, command, text, route, flush=True)
+            assert route == expected and report["result"] == "已处理", (text, report)
+            if expected == "music":
+                assert report["route"] == "随机点歌"
+
+
+def quiet(folder):
+    """A wake without a command must not recognize the assistant's own cue."""
+    for word in settings.WORDS:
+        pcm = render(word, folder)
+        for offset in range(16):
+            text, route, report = replay(SILENT * offset + pcm)
+            assert not text and route == "empty" and report.get("result") == "未收到语音", (
+                word, offset, text, route, report)
+        print(word, "16 silent windows OK", flush=True)
+
+
 def run(folder):
     song = trimmed(render("播放音乐", folder))
     for word in settings.WORDS:
@@ -160,5 +207,9 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         if sys.argv[1:] == ["--alignment"]:
             alignment(folder)
+        elif sys.argv[1:] == ["--phrasing"]:
+            phrasing(folder)
+        elif sys.argv[1:] == ["--quiet"]:
+            quiet(folder)
         else:
             run(folder)

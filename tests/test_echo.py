@@ -6,6 +6,42 @@ from heybox.echo import EchoCanceller
 
 
 class EchoTests(unittest.TestCase):
+    def test_reference_cannot_create_speech_in_sustained_digital_silence(self):
+        ec = EchoCanceller()
+        ec._processor = processor = Mock()
+        noise = np.full(320, 120, "<i2")
+        processor.process.return_value = noise
+        ec.render(np.full(1920, 1000, "<i2").tobytes())
+        quiet = np.full(320, 1, "<i2").tobytes()
+        for _ in range(2):
+            self.assertEqual(ec.process(quiet), noise.tobytes())
+        for _ in range(12):
+            self.assertIs(ec.process(quiet), quiet)
+        self.assertEqual(ec.process(np.full(320, -8, "<i2").tobytes()), noise.tobytes())
+        self.assertEqual(processor.process.call_count, 15)
+        ec.close()
+
+    def test_quiet_output_preserves_every_sample_then_recovers_after_playback(self):
+        ec = EchoCanceller()
+        ec._processor = processor = Mock()
+        processor.process.side_effect = lambda near, far: far
+        mic = np.arange(320, dtype="<i2").tobytes()
+        self.assertIs(ec.process(mic), mic)
+        ec.render(bytes(3840))
+        self.assertIs(ec.process(mic), mic)
+        processor.process.assert_not_called()
+        reference = np.full(1920, 1200, "<i2").tobytes()
+        for _ in range(2):
+            ec.render(reference)
+            self.assertEqual(ec.process(mic), reference[:640])
+            ec.flush()
+            for _ in range(50):
+                self.assertEqual(ec.process(mic), bytes(640))
+            self.assertIs(ec.process(mic), mic)
+            self.assertTrue(ec.active)
+        self.assertEqual(processor.process.call_count, 102)
+        ec.close()
+
     def test_flushing_microphone_discards_its_old_playback_reference(self):
         recorder = Recorder()
         recorder.echo = ec = EchoCanceller()

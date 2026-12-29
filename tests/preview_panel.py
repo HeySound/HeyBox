@@ -20,7 +20,7 @@ class Preview(server.Worker):
     def status(self):
         if self.probe is not None:
             return super().status()
-        return dict(self.message, running=self.active, revision=self.revision, wake_count=self.wake_count,
+        return dict(self.message, running=self.active, revision=self.revision, stops=self.stops, wake_count=self.wake_count,
                     turns=self.turns if self.active else [])
 
     def sound_info(self, payload):
@@ -72,7 +72,8 @@ class Preview(server.Worker):
                 raise server.PanelError("试听参数无效")
             if play and (self.active or payload.get("speaker") not in DEVICES["speaker"]):
                 raise server.PanelError("请先关闭麦克风并选择试听音箱")
-            return {"found": True, "searched": True, "decoded": True, "seconds": 3, "played": play}
+            return {"found": True, "searched": True, "decoded": True, "seconds": 3, "played": play,
+                    "timings_ms": dict(session=21, list=245, search=108, download=416, decode=54)}
         raise server.PanelError("未知音乐操作")
 
     def start(self):
@@ -90,6 +91,7 @@ class Preview(server.Worker):
             self.message["state"] = self.message["state"].split(" · ")[0] + f" · 音乐{self.gain}%"
 
     def stop(self):
+        self.stops += 1
         self.probe = self.mic_id = self.mic_reading = None
         self.wake_count = 0
         self.active = False

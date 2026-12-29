@@ -137,7 +137,10 @@ class Wake:
         peak = power.max()
         if power[0] < 0.04 * peak and power[1] > 0.25 * peak:
             return tail  # A quiet onset directly followed by a strong vowel.
-        return tail[2 if power[0] > 0.25 * peak else 1:]
+        # A voiced onset (e.g. 来) can grow straight out of the final vowel
+        # of the wake word. Keep 20 ms more when energy is already rising.
+        rising = power[0] < power[1] < power[2] and power[2] > 1.25 * power[0]
+        return tail[2 if power[0] > 0.25 * peak and not rising else 1:]
 
     def feed(self, frame):
         if self.keep_tail:
@@ -305,6 +308,7 @@ class Player:
         self.done = threading.Event()
         self.paused = self.duck = False
         self.song = self.prompt = None
+        self.selection = None
         self.finished = threading.Event()
         self.error = None
         self.echo = None
@@ -385,6 +389,10 @@ class Player:
         with self._playing():
             self.finished.clear()
             self.song, self.paused = song, False
+            # Identify the live decoder without retaining its stream or track
+            # metadata in the worker that reports device status.
+            self.selection = object()
+            return self.selection
 
     def resume(self):
         if self.song is None:
@@ -397,6 +405,7 @@ class Player:
         with self.lock:
             self.finished.clear()
             self.song, self.paused = None, False
+            self.selection = None
 
     def adjust_music(self, command):
         with self.lock:
@@ -455,6 +464,7 @@ class Player:
                             self.done.set()
                         else:
                             self.song = None
+                            self.selection = None
                             if isinstance(exc, StopIteration):
                                 self.finished.set()
             if chunk is not None:

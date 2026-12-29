@@ -104,6 +104,9 @@ class MusicCheckTests(unittest.TestCase):
 
     def test_default_check_neither_opens_output_nor_returns_metadata(self):
         result = music_check.check(self.cfg)
+        times = result.pop("timings_ms")
+        self.assertEqual(set(times), {"session", "list", "search", "download", "decode"})
+        self.assertTrue(all(type(ms) is int and ms >= 0 for ms in times.values()))
         self.assertEqual(result, dict(found=True, searched=True, decoded=True, seconds=3, played=False))
         self.output.assert_not_called()
         self.client.search.assert_called_once_with(self.song.title)
@@ -123,9 +126,21 @@ class MusicCheckTests(unittest.TestCase):
         with patch.object(music_check, "_preview", return_value=True) as output:
             result = music_check.check(self.cfg, True)
         self.assertTrue(result["retried"] and result["played"])
+        self.assertEqual(result["retry_stage"], "list")
         output.assert_called_once()
         self.client.ping.assert_called_once()
         self.client.download.assert_called_once_with(self.song)
+
+    def test_retry_duration_belongs_to_its_stage(self):
+        self.client.search.side_effect = [MusicTimeout("search3"), [self.song]]
+        times = [0, 1, 1, 3, 3, 8040, 8040, 8050, 8050, 8053]
+        with patch.object(music_check, "perf_counter_ns", side_effect=[n*1_000_000 for n in times]):
+            result = music_check.check(self.cfg)
+        self.assertEqual(result["timings_ms"], dict(session=1, list=2, search=8037, download=10, decode=3))
+        self.assertEqual(result["retry_stage"], "search")
+        self.assertNotIn("private-title", str(result))
+        self.client.download.assert_called_once_with(self.song)
+        self.output.assert_not_called()
 
     def test_retry_budget_is_shared_between_catalog_reads(self):
         self.client.random_songs.side_effect = [MusicTimeout("getRandomSongs"), [self.song]]

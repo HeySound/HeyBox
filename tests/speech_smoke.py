@@ -11,9 +11,10 @@ from heybox import assistant, audio, settings
 from heybox.music import Track
 
 
-def render(text, folder):
+def render(text, folder, *, voice="Tingting", rate=None):
     path = Path(folder) / "voice.aiff"
-    subprocess.run(["say", "-v", "Tingting", "-o", str(path), text], check=True)
+    speed = [] if rate is None else ["-r", str(rate)]
+    subprocess.run(["say", "-v", voice, *speed, "-o", str(path), text], check=True)
     pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-ar", "16000",
                                    "-ac", "1", "-f", "s16le", "pipe:1"])
     return bytes(16000) + pcm + bytes(48000)

@@ -1,5 +1,6 @@
 """Exercise streaming and barge-in with a real PCM callback, no hardware or providers."""
 from contextlib import ExitStack
+import socket
 from threading import Event, Thread
 from time import monotonic, sleep
 import unittest
@@ -136,6 +137,46 @@ class DuplexTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.models.speak_stream.call_args_list], ["第一句。", "第二句"])
         self.assertNotIn("声波", str(self.status.call_args_list))
 
+    def test_new_keyword_unblocks_music_before_processing_the_next_turn(self):
+        # Keep the receiving end blocked, just like a NAS waiting for a slow
+        # OpenSubsonic response. No polling of the cancellation flag in recv().
+        for stage in ("list", "stream"):
+            with self.subTest(stage=stage), ExitStack() as sockets:
+                left, right = socket.socketpair()
+                sockets.enter_context(left)
+                sockets.enter_context(right)
+                left.settimeout(1.5)
+                reading, closed = Event(), Event()
+
+                def blocked(*args, cancel):
+                    cancel.attach(left)
+                    try:
+                        reading.set()
+                        if left.recv(1) == b"":
+                            closed.set()
+                        cancel.check()
+                    finally:
+                        cancel.release()
+
+                def interrupt(_):
+                    if reading.is_set():
+                        reading.clear()
+                        return True
+                    return False
+
+                music = self.box.harness.music = Mock()
+                music.random_songs.return_value = ["track"]
+                operation = music.random_songs if stage == "list" else music.download
+                operation.side_effect = blocked
+                self.questions = iter(["播放音乐", "现在几点"])
+                self.wake.feed.side_effect = interrupt
+                self.assertEqual(self.turn.run(), "")
+                operation.assert_called_once()
+                self.assertTrue(closed.is_set())
+                self.assertIsNone(self.player.song)
+                self.assertIn("现在是", self.models.speak_stream.call_args.args[0])
+                self.models.reply_stream.assert_not_called()
+
     def test_keyword_discards_queued_speech_without_moving_music(self):
         self.player.play(packet(500))
         song = self.player.song
@@ -230,7 +271,10 @@ class DuplexTest(unittest.TestCase):
         self.assertNotIn("播放音乐", str(reports))
         self.assertNotIn("音桥超时", str(reports))
         self.models.reply_stream.assert_not_called()
-        self.box.harness.music.random_songs.assert_called_once_with()
+        read = self.box.harness.music.random_songs
+        read.assert_called_once()
+        with self.assertRaisesRegex(duplex.MusicError, "取消"):
+            read.call_args.kwargs["cancel"].check()
 
 
 class LiveDuplexTest(unittest.TestCase):

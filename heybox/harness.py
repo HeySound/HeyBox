@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 from . import settings, skills, weather
 from .models import ModelError
-from .music import DownloadCancel, MusicError
+from .music import CatalogReads, DownloadCancel, MusicError
 from .timers import Timers
 from .volume import parse_volume
 
@@ -18,6 +18,9 @@ COMMANDS = {
     "下一首": "next", "换一首": "next", "切歌": "next", "上一首": "prev",
     "下一首歌": "next", "上一首歌": "prev", "换一首歌": "next",
     "暂停一下": "pause", "停一下": "pause", "音乐暂停": "pause", "继续放": "resume",
+    "音乐暂停一下": "pause", "暂停一下音乐": "pause", "暂停播放音乐": "pause",
+    "继续播放音乐": "resume", "恢复播放音乐": "resume", "音乐继续": "resume",
+    "音乐继续播放": "resume", "继续放音乐": "resume", "换首歌": "next", "换一首音乐": "next",
     "终止": "stop", "停歌": "stop", "别再放了": "stop", "不要放了": "stop", "不听了": "stop",
     "单曲循环": "repeat", "循环播放这首歌": "repeat", "列表循环": "loop",
     "取消单曲循环": "normal", "取消循环": "normal", "顺序播放": "normal",
@@ -27,13 +30,30 @@ COMMANDS = {
     "随便放首歌": "random", "随机放歌": "random", "放首歌": "random", "放音乐": "random",
 }
 
+# Only complete, generic music requests are random. Do not strip particles
+# from titles or use a fuzzy match on an arbitrary user question.
+_RANDOM = re.compile(
+    r"(?:随便|随机)?(?:播放|放|来|我?想听听?)"
+    r"(?:一?点儿?|一?些|几首|一?首|一手|一?下)?(?:音乐(?:音乐)?|歌曲|歌)(?:听听)?[吧呀啊]?"
+)
+_NOT_A_TITLE = re.compile(
+    r"(?:播放|我想听听?|放)(?:一下)?(?:音乐|歌曲|歌)(?:的?意思是什么|是?什么意思|有什么(?:用|好处)|"
+    r"会.+[吗么]|为什么.+|怎么.+|可以吗|吗|了吗|怎么回事)"
+    r"|我想听听?(?:故事|笑话|童话|寓言|鬼故事)[吧呀啊]?"
+    r"|我想听听?(?:一?个|一?段|一些)(?:故事|笑话|童话|寓言|鬼故事).*"
+)
+
 
 def intent(text):
-    phrase = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", text.strip()).strip(" ，,.。？！?!")
+    phrase = re.sub(r"^(?:请|麻烦)?[，,\s]*(?:帮我|给我)?", "", text.strip()).strip(" ，,.。？！?!")
     short = "".join(phrase.split())
-    command = COMMANDS.get(short)
+    command = COMMANDS.get(short.removesuffix("吧"))
     if command:
         return command, ""
+    if _RANDOM.fullmatch(short):
+        return "random", ""
+    if _NOT_A_TITLE.fullmatch(short):
+        return "chat", text
     # “放一下手机会缓解眼疲劳吗” is a question. Do not forward it to music search.
     if short.startswith("放一下") and (short.endswith(("吗", "么", "呢", "嘛")) or
                                         text.rstrip().endswith(("?", "？"))):
@@ -42,7 +62,7 @@ def intent(text):
                     r"|(?:停止|结束|终止|关掉|关闭|关|停掉|停下)(?:播放)?(?:音乐|歌曲|歌|放歌|播放|这首歌))"
                     r"(?:了|吧)?", short):
         return "stop", ""
-    if re.fullmatch(r"(?:播放|我想听|放一下|放)(?:我的?)?(?:收藏|喜欢)的?(?:音乐|歌|歌曲|歌单)?", short):
+    if re.fullmatch(r"(?:播放|我想听|放一下|放)(?:我的?)?(?:收藏|喜欢)的?(?:音乐|歌|歌曲|歌单)?吧?", short):
         return "favorites", ""
     playlist = re.fullmatch(r"(?:播放|我想听|放一下|放)(?:我的)?歌单[，,：:\s]*(.+)", phrase)
     if playlist:
@@ -64,6 +84,9 @@ class SpeakerHarness:
 
     def __init__(self, config, models, player, status):
         self.mode = config["dialog"]
+        self._local_titles = config["local_tts"]
+        self._wake_words = tuple(config["wake"])
+        self._selection = None
         self.route = "本地指令"
         self.agent = settings.agent(config)
         self.models = models
@@ -83,6 +106,7 @@ class SpeakerHarness:
         self.timers = previous.timers
         if same_library:
             self.tracks, self.index, self.order = previous.tracks, previous.index, previous.order
+            self._selection = previous._selection
             if same_network:
                 self.pending, previous.pending = previous.pending, None
             elif previous.pending is not None:
@@ -114,7 +138,7 @@ class SpeakerHarness:
         if self.pending is not None:
             if self.pending.future.done():
                 pending, self.pending = self.pending, None
-                self.player.play(pending.future.result())
+                self._selection = self.player.play(pending.future.result())
                 self.index = pending.index
             return
         if not self.player.finished.is_set():
@@ -135,7 +159,28 @@ class SpeakerHarness:
         if self.agent:
             self.agent.reset()
 
-    def handle(self, text, *, cancel=None, stream=False):
+    def _now_playing(self):
+        if self.pending is not None:
+            return "正在读取下一首歌。"
+        if self.player.song is None:
+            return "当前没有播放音乐。"
+        if not self._local_titles or self.models.local_tts is not True:
+            return "请切换到内置语音合成后再问歌名。"
+        # Never feed library fields to a remote voice, agent or language model.
+        # Check the decoder identity after a device switch, end or failed skip.
+        if (self._selection is not None and self._selection is self.player.selection
+                and 0 <= self.index < len(self.tracks)):
+            title = self.tracks[self.index].title.strip()
+            # The bundled Mandarin voice skips Latin words. Do not announce
+            # partial names or invite its lexicon to log arbitrary metadata.
+            if re.fullmatch(r"[\u4e00-\u9fa50-9 ·（）()\-]{1,48}", title):
+                plain = "".join(c for c in title if c.isalnum())
+                if plain and not any(word in plain for word in self._wake_words):
+                    spoken = re.sub(r"[ ·（）()\-]+", "，", title).strip("，")
+                    return "这首歌叫，" + spoken + "。"
+        return "暂时无法确认歌名。"
+
+    def handle(self, text, *, cancel=None, stream=False, music_io=None):
         self.route = "本地指令"
         if cancel is not None and cancel.is_set():
             return
@@ -147,6 +192,8 @@ class SpeakerHarness:
             self._volume_until = now + 30
             return self.player.adjust_music(adjustment)
         phrase = "".join(text.split()).strip("，,。.！!？?")
+        if skills.wants_title(phrase):
+            return self._now_playing()
         if re.fullmatch(r"(?:(?:现在|当前)的?)?(?:音乐的?)?(?:音量是?多少|声音多大|声音大小)|当前音量", phrase):
             self._volume_until = now + 30
             level = self.player.music_level()
@@ -174,7 +221,7 @@ class SpeakerHarness:
         if action != "chat":
             self.route = ("随机点歌" if action == "random" else "曲库点歌"
                           if action in {"play", "favorites", "playlist"} else "音乐控制")
-            self._control(action, query, cancel=cancel)
+            self._control(action, query, cancel=cancel, music_io=music_io)
             return
         if self.mode == "off":
             self.route = "未匹配"
@@ -196,12 +243,13 @@ class SpeakerHarness:
             return self.models.reply_stream(query, cancel=cancel if cancel is not None else Event())
         return self.models.reply(query)
 
-    def _control(self, action, query, *, cancel=None):
+    def _control(self, action, query, *, cancel=None, music_io=None):
         if cancel is not None and cancel.is_set():
             return
         if action == "stop":
             self.cancel_pending()
             self.player.stop()
+            self._selection = None
             self.tracks = []
             self.index, self.order, self.timers.sleep = 0, "single", None
             return
@@ -229,16 +277,17 @@ class SpeakerHarness:
         order = self.order
         if action in ("play", "random", "favorites", "playlist"):
             self.status("正在搜索飞牛音乐")
+            catalog = CatalogReads(self.music, cancel=music_io)
             index = 0
             order = "normal"
             if action == "random":
-                tracks = self.music.random_songs()
+                tracks = catalog.read("random_songs")
             elif action == "favorites":
-                tracks = self.music.favorites()
+                tracks = catalog.read("favorites")
             elif action == "playlist":
-                tracks = self.music.playlist(query)
+                tracks = catalog.read("playlist", query)
             else:
-                tracks = self.music.search(query)
+                tracks = catalog.read("search", query)
                 if not query.endswith(("的歌", "的歌曲", "的音乐")):
                     order = "single"
             if not tracks:
@@ -254,8 +303,8 @@ class SpeakerHarness:
         if cancel is None:
             song = self.music.download(tracks[index])
         else:
-            song = self.music.download(tracks[index], cancel=DownloadCancel(cancel))
+            song = self.music.download(tracks[index], cancel=music_io or DownloadCancel(cancel))
             if cancel.is_set():
                 return
-        self.player.play(song)
+        self._selection = self.player.play(song)
         self.tracks, self.index, self.order = tracks, index, order

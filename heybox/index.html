@@ -137,8 +137,21 @@
 <p id="notice" class="notice" role="status" hidden></p>
 <form id="settings" autocomplete="off" novalidate>
   <fieldset id="fields" class="panels" disabled>
+    <label class="volume">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zm13 0q3 3 0 6m3-9q5 6 0 12"/></svg>
+      <span>启动音量</span>
+      <input type="range" id="volume" name="volume" min="1" max="100" aria-label="启动音量" aria-describedby="volumeHint">
+      <output id="level" for="volume"></output>
+      <span class="sr-only" id="volumeHint">应用音量更改会同时调整音乐、回答和提示音，并解除音乐静音。</span>
+    </label>
     <section>
-      <h2>语音与服务</h2>
+      <div class="section-heading">
+        <h2>语音与服务</h2>
+        <button type="button" class="weather quick open" data-sheet="weatherSheet" aria-haspopup="dialog" aria-controls="weatherSheet">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a5 5 0 1 1 9-4M7 1v2M1 5l2 1M13 2l-1 2M1 11l2-1"/><path d="M7 20a4 4 0 1 1 0-8 6 6 0 0 1 11-1 4.5 4.5 0 0 1 0 9Z"/></svg>
+          天气预报<span id="weatherSheetValue"></span>
+        </button>
+      </div>
       <div class="group">
         <button type="button" class="row open" data-sheet="wakeSheet" aria-haspopup="dialog" aria-controls="wakeSheet">
           <span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span>
@@ -163,9 +176,9 @@
       </div>
     </section>
     <section>
-      <div class="device-heading">
+      <div class="section-heading">
         <h2>设备与连接</h2>
-        <button type="button" id="openSound" data-sheet="soundSheet" aria-haspopup="dialog" aria-controls="soundSheet">
+        <button type="button" id="openSound" class="quick" data-sheet="soundSheet" aria-haspopup="dialog" aria-controls="soundSheet">
           <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m5-8v12m5-16v20m5-15v10m5-7v4" stroke-width="2.6"/></svg>麦克风自检
         </button>
       </div>
@@ -195,19 +208,8 @@
         </label>
       </div>
     </section>
-    <button type="button" class="weather open" data-sheet="weatherSheet" aria-haspopup="dialog" aria-controls="weatherSheet">
-      <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a5 5 0 1 1 9-4M7 1v2M1 5l2 1M13 2l-1 2M1 11l2-1"/><path d="M7 20a4 4 0 1 1 0-8 6 6 0 0 1 11-1 4.5 4.5 0 0 1 0 9Z"/></svg>
-      天气预报<span id="weatherSheetValue"></span>
-      <svg width="14" height="16" viewBox="0 0 16 20" aria-hidden="true"><path d="m5 4 6 6-6 6" stroke-width="2.2"/></svg>
-    </button>
-    <label class="volume">
-      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zm13 0q3 3 0 6m3-9q5 6 0 12"/></svg>
-      <span>启动音量</span>
-      <input type="range" id="volume" name="volume" min="1" max="100" aria-label="启动音量">
-      <output id="level" for="volume"></output>
-    </label>
   </fieldset>
-  <div class="foot"><span id="deviceInfo">唤醒词在本机识别</span><span>HeyBox 1.1.5</span></div>
+  <div class="foot"><span class="device-line"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5z"/><path d="m8.7 11.8 2.3 2.3 4.5-4.7"/></svg><span id="deviceInfo" role="status">正在读取设备</span></span><span>HeyBox 1.1.6</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -332,10 +334,13 @@
             <button type="button" id="dialogueTest" class="secondary">测试两轮问答</button>
           </div>
           <p>先应用更改。检查目录只查模型名。问答测试会发送两条关于小猫名字的固定消息，无需开麦，付费服务可能计费。</p>
-          <h3>低音量自检</h3>
-          <p>请先选定麦克风和音箱，保存设置并关麦。自检用不超过 15% 的音量播放唤醒词和问题，同步收音约 6 秒，仅在本机内存处理。关麦后只向直连模型发送「为什么天空是蓝色的」，并短播回答，可能计费。即使回录未命中，也会用已验证的合成样本检查问答。</p>
-          <button type="button" id="audioCheck" class="secondary">开始录放和问答自检</button>
-          <button type="button" id="audioCancel" class="secondary" hidden>停止自检</button>
+          <details id="audioProbe">
+            <summary>低音量自检 <span>会开麦并出声</span></summary>
+            <p>请先选定麦克风和音箱，保存设置并关麦。自检用不超过 15% 的音量播放唤醒词和问题，同步收音约 6 秒，仅在本机内存处理。</p>
+            <p>关麦后只向直连模型发送「为什么天空是蓝色的」，并短播回答，可能计费。即使回录未命中，也会用已验证的合成样本检查问答。</p>
+            <button type="button" id="audioCheck" class="secondary">开始录放和问答自检</button>
+            <button type="button" id="audioCancel" class="secondary" hidden>停止自检</button>
+          </details>
         </div>
         <p id="chatHint" hidden>对话服务会收到问题。更换地址或助手标识请重填密钥。</p>
     </div>
@@ -347,51 +352,63 @@
   </dialog>
   <dialog id="musicSheet" aria-labelledby="musicSheetTitle">
     <div class="dialog-top"><h2 id="musicSheetTitle">飞牛音乐</h2><button class="round dismiss" type="button" aria-label="关闭飞牛音乐"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
+    <div id="musicTabs" role="tablist" aria-label="飞牛音乐设置和测试">
+      <button type="button" id="accountTab" role="tab" aria-selected="true" aria-controls="musicAccountPanel">账号设置</button>
+      <button type="button" id="libraryTab" role="tab" aria-selected="false" aria-controls="libraryPanel" tabindex="-1">曲库检查</button>
+      <button type="button" id="previewTab" role="tab" aria-selected="false" aria-controls="previewPanel" tabindex="-1">音箱试听</button>
+    </div>
     <div class="editor">
-      <label>连接方式
-        <select name="music_mode">
-          <option value="builtin">内置音桥 · 本机飞牛音乐</option>
-          <option value="external">独立音桥 · OpenSubsonic</option>
-        </select>
-      </label>
-      <div class="provider" id="builtinMusic">
-        <div class="music-account">
-          <div class="music-status"><h3>本机音乐账号</h3><span id="musicStatus" role="status">正在查询</span></div>
-          <p>无需另装音桥。NAS 仅加密保存音乐会话，过期后请重新绑定。</p>
-          <p id="musicLock">绑定、换绑或解绑前，请先关闭麦克风。</p>
-          <div class="music-buttons">
-            <button type="button" id="retryMusic" class="secondary" hidden>重新查询</button>
-            <button type="button" id="bindMusic" class="primary" aria-haspopup="dialog" disabled>绑定账号</button>
-            <button type="button" id="unbindMusic" class="discard" aria-controls="unbindPrompt" aria-expanded="false" hidden>解除绑定</button>
-          </div>
-          <div id="unbindPrompt" hidden>
-            <p>确认删除本机保存的音乐会话？解除后需重新绑定才能使用内置音桥。</p>
+      <div id="musicAccountPanel" role="tabpanel" aria-labelledby="accountTab">
+        <label>连接方式
+          <select name="music_mode">
+            <option value="builtin">内置音桥 · 本机飞牛音乐</option>
+            <option value="external">独立音桥 · OpenSubsonic</option>
+          </select>
+        </label>
+        <div class="provider" id="builtinMusic">
+          <div class="music-account">
+            <div class="music-status"><h3>本机音乐账号</h3><span id="musicStatus" role="status">正在查询</span></div>
+            <p>无需另装音桥。NAS 仅加密保存音乐会话，过期后请重新绑定。</p>
+            <p id="musicLock">绑定、换绑或解绑前，请先关闭麦克风。</p>
             <div class="music-buttons">
-              <button type="button" id="keepMusic" class="secondary">保留绑定</button>
-              <button type="button" id="confirmUnbind" class="discard">确认解绑</button>
+              <button type="button" id="retryMusic" class="secondary" hidden>重新查询</button>
+              <button type="button" id="bindMusic" class="primary" aria-haspopup="dialog" disabled>绑定账号</button>
+              <button type="button" id="unbindMusic" class="discard" aria-controls="unbindPrompt" aria-expanded="false" hidden>解除绑定</button>
+            </div>
+            <div id="unbindPrompt" hidden>
+              <p>确认删除本机保存的音乐会话？解除后需重新绑定才能使用内置音桥。</p>
+              <div class="music-buttons">
+                <button type="button" id="keepMusic" class="secondary">保留绑定</button>
+                <button type="button" id="confirmUnbind" class="discard">确认解绑</button>
+              </div>
             </div>
           </div>
+          <a class="music-source" href="/app/heybox/music-source" download>内置音桥源码与许可</a>
         </div>
-        <a class="music-source" href="/app/heybox/music-source" download>内置音桥源码与许可</a>
+        <div class="provider" id="externalMusic" hidden>
+          <p>请在独立音桥内绑定飞牛音乐账号并开启 OpenSubsonic。填写播放器地址和同一账号，地址末尾不要加 /rest。</p>
+          <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
+          <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
+          <div id="musicSecret"></div>
+          <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。</p>
+        </div>
       </div>
-      <div class="provider" id="externalMusic" hidden>
-        <p>请在独立音桥内绑定飞牛音乐账号并开启 OpenSubsonic。填写播放器地址和同一账号，地址末尾不要加 /rest。</p>
-        <label>音桥地址<input name="music_url" spellcheck="false" inputmode="url"></label>
-        <label>已绑定的账号<input name="music_username" autocomplete="off" spellcheck="false"></label>
-        <div id="musicSecret"></div>
-        <p>更换账号或地址时请重新输入密码。断开时清空账号并移除密码。</p>
-      </div>
-      <div class="music-tests">
-        <h3>连接与曲库</h3>
+      <div class="music-tests" id="libraryPanel" role="tabpanel" aria-labelledby="libraryTab" hidden>
+        <div class="music-status"><h3 id="librarySource">飞牛音乐</h3><span class="silent-label">静音检查</span></div>
         <p id="musicTestHint">检查曲库会读取并解码一小段音乐，不会出声。</p>
         <div class="music-buttons">
-          <button type="button" id="ping" class="secondary">测试已保存的连接</button>
-          <button type="button" id="musicCheck" class="secondary">检查曲库与解码</button>
+          <button type="button" id="ping" class="secondary">测试连接</button>
+          <button type="button" id="musicCheck" class="primary">检查曲库与解码</button>
+        </div>
+        <div id="libraryReport" class="library-report" hidden>
+          <div class="library-title"><b>曲库检查耗时</b><span id="libraryTotal"></span></div>
+          <dl id="libraryStages"></dl>
         </div>
       </div>
-      <div class="music-tests">
-        <h3>检查音箱</h3>
-        <p>关麦后可试听，不改变日常输出。提示音连响两声，音量最高 15%，无需绑定曲库。音乐试听最高 10%。</p>
+      <div class="music-tests" id="previewPanel" role="tabpanel" aria-labelledby="previewTab" hidden>
+        <h3>低音量试听</h3>
+        <p>会从所选音箱出声，不改变日常输出。提示音最高 15%，无需绑定曲库。音乐试听最高 10%。请先摘下耳机。</p>
+        <p id="previewHint" class="warning" hidden></p>
         <label>试听音箱<select id="previewSpeaker"></select></label>
         <div class="music-buttons">
           <button type="button" id="speakerTone" class="secondary" disabled>播放两声提示音</button>
@@ -441,12 +458,12 @@
   <div class="dialog-top"><h2 id="guideTitle">语音指南</h2><button class="round dismiss" type="button" aria-label="关闭语音指南"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16"/></svg></button></div>
   <details class="turns">
     <summary>最近的唤醒记录 <span id="turnCount"></span></summary>
-    <p>仅在内存保留最近 12 轮的处理阶段和耗时，关麦清空。不含录音或对话原文。</p>
+    <p>只在内存记录最近 12 轮阶段和耗时，关麦清空。无录音或原文。</p>
     <ol id="turnList"></ol>
   </details>
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke-width="2.4"/></svg></span><div><h3>先唤醒小飞</h3><p id="examples"></p></div></div>
   <div class="tip"><span class="tile chat-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 11.5c0 4.5-4.2 8-9.5 8a12 12 0 0 1-3.4-.4L3.7 21l.9-4.4a7 7 0 0 1-2.1-5.1c0-4.5 4.2-8 9.5-8s9.5 3.5 9.5 8Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke-width="2.3"/></svg></span><div><h3>语音问答</h3><p id="example"></p></div></div>
-  <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>连接音桥后说“播放”加歌名、“播放我的收藏”或“播放歌单”加名称。试试“声音大一点”“静音”“取消静音”“暂停音乐”“继续播放”“停止播放”。只控制本机音乐，提示音和回答保持启动音量。</p></div></div>
+  <div class="tip"><span class="tile music-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 9l11-2"/><g fill="currentColor" stroke="none"><ellipse cx="6.2" cy="17.7" rx="3.7" ry="2.9" transform="rotate(-18 6.2 17.7)"/><ellipse cx="17.2" cy="15.7" rx="3.7" ry="2.9" transform="rotate(-18 17.2 15.7)"/></g></svg></span><div><h3>点歌与调音</h3><p>说「来首歌」「播放我的收藏」或「播放」加歌名。用「暂停音乐」「继续播放」「下一首」「声音小一点」控制本机音乐。用内置合成时，可以问「这是什么歌」听中文歌名。</p></div></div>
   <div class="tip"><span class="tile wake-color"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></span><div><h3>天气与定时</h3><p>保存天气城市后问“明天会下雨吗”。还可以说“五分钟倒计时”“明天早上八点的闹钟”“半小时后停歌”或“取消定时停歌”。关闭麦克风或重启服务会清除定时。</p></div></div>
   <div class="tip"><span class="tile lan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="6" rx="1.6"/><path d="M12 9v4m-7 3v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1.3"/><rect x="16" y="16" width="6" height="5" rx="1.3"/></svg></span><div><h3>设备与网络</h3><p>切换音频设备时播放会短暂停顿。指定网卡可为局域网和云端服务选择 IPv4 源地址。IPv6 请选自动。127.0.0.1 始终指向 NAS 本机。</p></div></div>
   <button type="button" id="planned" disabled aria-disabled="true">

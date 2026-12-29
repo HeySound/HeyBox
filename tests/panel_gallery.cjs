@@ -41,7 +41,7 @@ async function capture(browser, directory, device) {
       await page.evaluate(async () => { await document.fonts.ready; window.scrollTo(0,0); });
       assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("dialog[open]")]
         .every(node => node.scrollWidth <= node.clientWidth + 1)));
-      const order = ["",phone ? "mobile" : "music","ai","wake","voice","mic","lan","guide"];
+      const order = ["","music",phone ? "mobile" : "ai","wake","voice","mic","lan","guide"];
       if (device && !order.includes(name)) return;
       const file = device ? "0" + (order.indexOf(name)+1) + "-" + (name || "home") + ".png"
                           : name ? "panel-" + name + ".png" : "panel.png";
@@ -79,6 +79,7 @@ async function capture(browser, directory, device) {
     await page.request.post(link + "/preview",{headers:{"X-HeyBox":"1"},data:{mode:"library"}});
     await click('[data-sheet="musicSheet"]');
     await wait("#musicStatus",/^已绑定$/);
+    await click("#libraryTab");
     await click("#musicCheck");
     await wait("#musicSheet .feedback","已解码");
     await shot("music");

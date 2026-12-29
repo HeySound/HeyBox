@@ -214,6 +214,7 @@ func TestMain(m *testing.M) {
         with patch.object(bridge, "HELPER", self.reader), patch.object(audio.ma, "PlaybackDevice") as out, \
                 patch.object(audio.ma, "CaptureDevice") as mic:
             report = music_check.check(config)
+            self.assertEqual(set(report.pop("timings_ms")), {"session", "list", "search", "download", "decode"})
             self.assertEqual(report, dict(found=True, searched=True, decoded=True, seconds=0.1, played=False))
             player, models = audio.Player(35), Mock()
             controls = SpeakerHarness(config, models, player, lambda *_: None)

@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import re
 import sys
-from time import monotonic, sleep
+from time import monotonic, perf_counter_ns, sleep
 
 import numpy as np
 
 from . import audio, mixer, settings
 from .models import ModelError
-from .music import MusicError, MusicTimeout
+from .music import CatalogReads, MusicError
 
 _ALSA = Path("/proc/asound")
 _BLOCK = audio.OUTPUT_RATE // 40  # 25 ms
@@ -187,32 +187,32 @@ def tone(config, *, voice_limit=None):
 
 def check(config, play=False):
     client = settings.music(config)
-    started = monotonic()
-    result = dict(found=False, searched=False, decoded=False, seconds=0, played=False)
+    catalog = CatalogReads(client, clock=monotonic, window=14)
+    timings = {}
+    result = dict(found=False, searched=False, decoded=False, seconds=0, played=False, timings_ms=timings)
 
-    def catalog(operation, *args):
-        # One extra read for the whole diagnostic, leaving time for stream and output.
-        # Never repeat a login, stream transfer or audio output.
+    def measure(stage, operation, *args):
+        before = perf_counter_ns()
         try:
             return operation(*args)
-        except MusicTimeout:
-            if result.get("retried") or monotonic() - started > 14:
-                raise
-            result["retried"] = True
-        return operation(*args)
+        finally:
+            timings[stage] = (perf_counter_ns() - before) // 1_000_000
+            if catalog.retried and not result.get("retried"):
+                result.update(retried=True, retry_stage=stage)
 
-    client.ping()
-    tracks = catalog(client.random_songs)
+    measure("session", client.ping)
+    tracks = measure("list", catalog.read, "random_songs")
     if not tracks:
         return result
     result["found"] = True
     track = tracks[0]
-    result["searched"] = any(item.id == track.id for item in catalog(client.search, track.title))
-    data = client.download(track)
-    if play and monotonic() - started > 55:
+    matches = measure("search", catalog.read, "search", track.title)
+    result["searched"] = any(item.id == track.id for item in matches)
+    data = measure("download", client.download, track)
+    if play and monotonic() - catalog.started > 55:
         raise MusicError("读取时间过长，已取消试听，音箱未打开")
     try:
-        pcm = _clip(data, 12 if play else 3)
+        pcm = measure("decode", _clip, data, 12 if play else 3)
     except (audio.AudioError, audio.ma.MiniaudioError, audio.ma.DecodeError):
         return result
     if pcm:

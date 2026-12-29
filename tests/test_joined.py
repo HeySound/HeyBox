@@ -47,6 +47,16 @@ class JoinedTest(unittest.TestCase):
         wake._recent.extend(frames)
         self.assertEqual(wake._command_tail([0.0]), tuple(frames[4:]))
 
+    def test_rising_syllable_keeps_more_context_than_fading_wake(self):
+        wake = self.wake(True)
+        wake._ticks = 20
+        for onset, keep in (([700, 800, 1000], 15), ([1000, 800, 700], 14)):
+            frames = [np.full(320, level, "<i2").tobytes()
+                      for level in [700]*4 + onset + [400]*13]
+            wake._recent.clear()
+            wake._recent.extend(frames)
+            self.assertEqual(wake._command_tail([0.0]), tuple(frames[-keep:]))
+
     def test_missing_or_impossible_alignment_drops_history(self):
         wake = self.wake(True)
         wake._recent.append(ZERO)

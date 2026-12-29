@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from heybox import audio, harness, settings, timers
-from heybox.music import MusicError, Track
+from heybox.music import CatalogReads, DownloadCancel, MusicError, MusicTimeout, Track
 
 
 class LocalSpeakerTest(unittest.TestCase):
@@ -58,6 +58,131 @@ class LocalSpeakerTest(unittest.TestCase):
         self.say("随便放点音乐")
         self.music.random_songs.assert_called_once()
         self.assertEqual(self.player.music_level(), "35%")
+
+    def test_generic_music_commands_do_not_search_for_a_song_called_music(self):
+        for phrase in ("播放一首音乐", "帮我放点儿音乐", "播放音乐吧", "我想听歌", "请给我放一首歌曲",
+                       "放一些音乐", "播放一下音乐", "来首歌", "放首歌听听", "随机播放一首歌", "我想听听音乐",
+                       "播放一手音乐", "随便放点歌", "我想听一首歌", "请，给我放点歌听听", "播放一下音乐音乐"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(harness.intent(phrase), ("random", ""))
+        for phrase in ("别放音乐", "不想听歌", "播放音乐是什么意思", "我想听一个故事", "我想听个笑话",
+                       "音乐暂停了吗", "为什么播放音乐", "我想听音乐吗", "如果我说暂停一下音乐",
+                       "播放一下音乐什么意思", "我想听一个故事故", "我想听一段故事，可以给我讲吗", "我想听听一个故事"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(harness.intent(phrase), ("chat", phrase))
+        for title in ("音乐之声", "《音乐吧》", "测试歌吧", "《来首歌》", "轻音乐", "《一个故事》"):
+            self.assertEqual(harness.intent("播放" + title), ("play", title))
+        self.say("我想听歌")
+        self.say("音乐暂停一下")
+        self.assertTrue(self.player.paused)
+        self.say("继续播放音乐")
+        self.assertFalse(self.player.paused)
+        self.say("换首歌")
+        self.assertEqual(self.speaker.index, 1)
+        self.music.search.assert_not_called()
+
+    def test_spoken_music_request_retries_one_read_only(self):
+        for phrase, method in (("播放音乐", "random_songs"), ("播放测试歌曲", "search"),
+                               ("播放我的收藏", "favorites"), ("播放歌单通勤", "playlist")):
+            with self.subTest(method=method):
+                self.music.reset_mock(side_effect=True)
+                operation = getattr(self.music, method)
+                operation.side_effect = [MusicTimeout("search3"), self.tracks]
+                self.say(phrase)
+                self.assertEqual(operation.call_count, 2)
+                self.music.download.assert_called_once_with(self.tracks[0])
+                self.assertIsNotNone(self.player.song)
+
+    def test_title_follows_the_live_decoder_not_the_last_search(self):
+        self.models.local_tts = True
+        self.assertEqual(self.say("现在播放的是什么"), "当前没有播放音乐。")
+        self.say("播放音乐")
+        self.assertEqual(self.say("这是什么歌"), "这首歌叫，样本0。")
+        self.say("下一首")
+        self.say("暂停音乐")
+        self.assertEqual(self.say("请问，这首歌叫什么名字？"), "这首歌叫，样本1。")
+        self.assertTrue(self.player.paused)
+        self.say("继续播放")
+        self.music.download.side_effect = MusicTimeout("stream")
+        with self.assertRaises(MusicTimeout):
+            self.say("上一首")
+        self.assertEqual(self.say("正在播放的是哪首歌"), "这首歌叫，样本1。")
+        self.player.play(self.data)
+        self.assertEqual(self.say("当前歌名"), "暂时无法确认歌名。")
+        self.say("停止播放")
+        self.assertEqual(self.say("这首歌叫什么"), "当前没有播放音乐。")
+
+    def test_title_is_local_only_and_does_not_expose_library_data_to_services(self):
+        self.models.local_tts = True
+        self.say("播放音乐")
+        replacement = self.new_speaker()
+        replacement.inherit(self.speaker, same_library=True, same_network=True)
+        self.assertIn("样本0", replacement.handle("现在在放什么歌"))
+        self.config.update(local_tts=False, dialog="model")
+        remote = self.new_speaker()
+        remote.inherit(replacement, same_library=True, same_network=True)
+        self.assertNotIn("样本", remote.handle("现在播放的是什么"))
+        self.models.local_tts = False
+        self.assertNotIn("样本", self.say("现在播放的是什么"))
+        self.models.local_tts = True
+        for title in ("你好 小飞", "小飞-小飞", "测试" * 30, "https://example.org/", "例子\n换行", "Hello Box"):
+            with self.subTest(title=title):
+                self.tracks[0] = Track("1", title, "歌手")
+                self.assertEqual(self.say("现在播放的是什么"), "暂时无法确认歌名。")
+        self.models.reply.assert_not_called()
+        self.music.search.assert_not_called()
+        self.say("播放《这是什么歌》")
+        self.music.search.assert_called_once_with("《这是什么歌》")
+
+    def test_autoplay_reports_only_an_installed_track(self):
+        self.models.local_tts = True
+        self.say("播放音乐")
+        future = self.pending(1)
+        self.assertEqual(self.say("现在播放的是什么歌"), "正在读取下一首歌。")
+        future.set_result(self.data)
+        self.speaker.advance(self.executor)
+        self.assertEqual(self.say("这是什么歌"), "这首歌叫，样本1。")
+        self.finish()
+        self.assertEqual(self.say("这是什么歌"), "当前没有播放音乐。")
+
+    def test_failing_voice_query_preserves_the_current_song(self):
+        self.say("播放音乐")
+        previous = self.player.song
+        self.music.random_songs.side_effect = MusicTimeout("getRandomSongs")
+        self.music.reset_mock()
+        with self.assertRaises(MusicTimeout):
+            self.say("播放音乐")
+        self.assertEqual(self.music.random_songs.call_count, 2)
+        self.music.download.assert_not_called()
+        self.music.search.side_effect = MusicError("会话失效")
+        with self.assertRaisesRegex(MusicError, "会话失效"):
+            self.say("播放测试歌曲")
+        self.music.search.assert_called_once()
+        self.music.download.side_effect = MusicTimeout("stream")
+        with self.assertRaises(MusicTimeout):
+            self.say("播放我的收藏")
+        self.music.download.assert_called_once()
+        self.assertIs(self.player.song, previous)
+
+    def test_no_retry_after_cancel_or_budget_expiry(self):
+        token = DownloadCancel()
+
+        def timeout(*, cancel):
+            cancel.cancel()
+            raise MusicTimeout("getRandomSongs")
+
+        self.music.random_songs.side_effect = timeout
+        with self.assertRaisesRegex(MusicError, "取消"):
+            CatalogReads(self.music, cancel=token).read("random_songs")
+        self.music.random_songs.assert_called_once()
+        self.music.favorites.side_effect = MusicTimeout("getStarred2")
+        catalog = CatalogReads(self.music, clock=Mock(side_effect=[0, 11.1]))
+        with self.assertRaises(MusicTimeout):
+            catalog.read("favorites")
+        self.music.favorites.assert_called_once()
+        with self.assertRaises(ValueError):
+            catalog.read("download")
+        self.music.download.assert_not_called()
 
     def test_volume_changes_music_only(self):
         for phrase, level in [("音乐声音大一点", "45%"), ("把音乐调到百分之三十", "30%"),

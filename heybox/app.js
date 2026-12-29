@@ -3,9 +3,12 @@ const $ = id => document.getElementById(id);
 const form = $("settings");
 const field = key => form.elements.namedItem(key);
 const secretKeys = new Set(["music_password"]);
-let running = false, busy = false, ready = false, dirty = false;
+let running = false, busy = false, ready = false, dirty = false, stopping = false;
 let saved, revision, current, snapshot, conflict = false;
-let available = {mic: [], speaker: [], network: {}};
+const available = {mic: [], speaker: [], network: {}};
+const discovery = {audio:"pending", network:"pending", retryAt:0};
+const disconnected = () => current?.state === "连接中断";
+const unavailable = key => discovery[key === "network" ? "network" : "audio"] !== "ready";
 const main = document.querySelector("main");
 const hero = document.querySelector(".hero");
 const editors = Array.from(form.querySelectorAll("dialog"));
@@ -15,7 +18,7 @@ const binding = $("musicBinding");  // One-shot login outside the settings form 
 let musicBound = null, musicStatusRequest = 0, certificate = null;
 let soundRequest = 0, soundPair = "", micSession = null;
 const powers = [$("toggle"), $("mobileToggle")];
-let generation = 0, clearNotice;
+let generation = 0, clearNotice, previousTurns;
 const removed = new Set();
 
 function addField(parent, title, name, secret = false) {
@@ -167,9 +170,19 @@ async function api(route, data) {
     route === "audio-check" ? 103000 : route === "music-check" ? 70000 :
     route === "music-bind" ? 45000 : ["mic-check", "speaker-check"].includes(route) ? 25000 : 15000;
   if (route === "music-bind") options.redirect = "error";
-  const response = await fetch("/app/heybox/" + route, {...options, signal:AbortSignal.timeout(timeout)});
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "操作失败");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let response, result;
+  try {
+    response = await fetch("/app/heybox/" + route, {...options, signal:controller.signal});
+    result = await response.json();
+  } catch {
+    if (controller.signal.aborted) throw new Error("请求超时，请先刷新确认当前状态。");
+    throw new Error(response ? "飞牛网关没有返回有效数据，请检查登录状态。" : "无法连接 HeyBox，请检查网络。");
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) throw new Error(typeof result?.error === "string" ? result.error : "操作失败，请刷新重试。");
   return result;
 }
 function note(message = "", error = false) {
@@ -226,9 +239,9 @@ function controls() {
   for (const sheet of editors) {
     for (const el of sheet.querySelectorAll("input,select,button")) el.disabled = busy;
     const commit = sheet.querySelector(".commit");
-    if (commit) commit.disabled = busy || !dirty || conflict;
+    if (commit) commit.disabled = busy || !dirty || conflict || disconnected();
   }
-  const disabled = !ready || dirty || busy || conflict;
+  const disabled = !ready || dirty || busy || conflict || disconnected();
   if (edit === $("soundSheet")) soundControls(disabled);
   musicControls(disabled);
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
@@ -239,21 +252,24 @@ function controls() {
   $("undo").disabled = busy;
   $("undo").hidden = $("save").hidden = !dirty;
   $("undo").textContent = conflict ? "重新载入" : "取消";
-  $("save").disabled = busy || conflict;
+  $("save").disabled = busy || conflict || disconnected();
   $("applybar").classList.toggle("draft", dirty);
-  $("mobileToggle").hidden = dirty;
+  $("applybar").classList.toggle("in-use", running);
+  $("mobileToggle").hidden = dirty && !running;
   for (const btn of powers) {
-    btn.disabled = busy || (!running && (!ready || dirty || conflict));
+    btn.disabled = stopping || (!running && disabled);
     btn.classList.toggle("stop", running);
     btn.classList.toggle("glass", running);
     btn.classList.toggle("primary", !running);
-    btn.querySelector("span").textContent = current?.testing ? "停止自检" : running ? "关闭麦克风" : "开启麦克风";
+    btn.querySelector("span").textContent = stopping ? "正在关闭…" : current?.testing ? "停止自检" :
+      running ? (disconnected() ? "请求关麦" : "关闭麦克风") : "开启麦克风";
   }
   const keys = dirty ? changes() : [];
   const restart = keys.some(k => k === "mic" || k === "speaker");
   const auto = keys.length === 1 && keys[0] === "autorun";
-  const hint = conflict ? "设置已在其他窗口更改" : busy ? "正在应用更改…" :
+  const hint = disconnected() ? "连接中断，已保留更改" : conflict ? "设置已在其他窗口更改" : busy ? "正在应用更改…" :
     running && restart ? "切换设备会短暂停顿" :
+    running && keys.includes("volume") ? "会调整播报和音乐音量，并解除音乐静音" :
     running && auto ? "不会中断播放" :
     running ? "本轮指令后生效" : "有未应用的更改";
   $("changes").textContent = dirty ? hint : $("active").textContent;
@@ -269,19 +285,28 @@ function summaries() {
   describe("musicSheet", c.music_mode === "builtin" ?
     "内置音桥 · " + (musicBound === null ? "本机曲库" : musicBound ? "已绑定" : "未绑定") :
     c.music_username ? "独立音桥 · OpenSubsonic" : "独立音桥 · 未配置");
-  describe("weatherSheet", c.weather_city || "未开启");
+  describe("weatherSheet", c.weather_city || "");
   for (const key of ["mic","speaker","network"]) {
     const select = field(key);
-    describe(key, select.selectedOptions[0]?.text || "系统默认");
+    const missing = !!select.selectedOptions[0]?.dataset.missing;
+    const label = select.selectedOptions[0]?.text || "系统默认";
+    describe(key, label);
+    $(key + "Value").classList.toggle("missing", missing);
+    select.title = label;
   }
   $("level").textContent = c.volume + "%";
+  $("volume").style.setProperty("--fill", (c.volume - 1) / 99 * 100 + "%");
+  $("volume").setAttribute("aria-valuetext", c.volume + "%");
 }
 function markDirty(event) {
   if (event?.target === $("voiceLimit")) return;
+  if (event?.target === $("previewSpeaker")) { note(); return controls(); }
   if (!ready) return;
+  if (event && $("musicSheet").open) $("libraryReport").hidden = true;
   dirty = changes().length > 0;
   updateModes();
   summaries();
+  if (current) describeDevices(current.state.split(" · ")[2]);
   note(modal() && snapshot?.prior ? "应用时也会保存主页上尚未应用的更改。" : "");
   if (!dirty && conflict && !modal()) return reloadSettings();
   controls();
@@ -290,31 +315,76 @@ form.addEventListener("input", markDirty);
 form.addEventListener("change", markDirty);
 
 function paintTurns(turns) {
+  const signature = JSON.stringify(turns);
+  if (signature === previousTurns) return;
+  previousTurns = signature;
   $("turnCount").textContent = turns.length ? "· " + turns.length + " 轮" : "· 暂无";
-  $("turnList").replaceChildren(...turns.map(row => {
+  const advice = {
+    "未收到语音":"可等提示音结束再说指令。仍无反应时，关麦后做麦克风自检。",
+    "识别未完成":"已收到声音。请靠近麦克风重试，或检查「识别与合成」里的服务。",
+    "已提示重说":"没匹配到本地指令。试试「查询时间」或「播放音乐」。",
+    "音乐处理失败":"请到「飞牛音乐 → 曲库检查」静音检查连接和解码。",
+    "音频异常":"请检查已选麦克风和音箱的连接，确认音箱没有被其他应用占用。",
+  };
+  $("turnList").replaceChildren(...turns.map((row, index) => {
     const line = document.createElement("li");
     const result = row.route === "未匹配" && row.result === "已处理" ? "已提示重说" : row.result;
-    line.textContent = "第 " + row.number + " 次 · " + (row.route === "待识别" ? "" : row.route + " · ") + result;
-    const timing = document.createElement("span");
-    const stats = [["补回开头", row.prefix_ms], ["收音", row.capture_ms]];
-    if (row.route !== "待识别") stats.push(["收音后识别", row.finish_ms]);
-    stats.push(["全程", row.total_ms]);
+    const heading = document.createElement("div");
+    heading.className = "turn-heading";
+    heading.textContent = "第 " + row.number + " 次" + (row.route === "待识别" ? "" : " · " + row.route);
+    const badge = document.createElement("span");
+    badge.className = "turn-result";
+    badge.classList.toggle("attention", !["已处理","已打断"].includes(result));
+    badge.textContent = result;
+    heading.append(badge);
+    const timing = document.createElement("dl");
+    timing.className = "turn-timing";
+    const stats = [["补回开头", row.prefix_ms], ["收音", row.capture_ms],
+      ["收音后识别", row.route === "待识别" ? null : row.finish_ms], ["全程", row.total_ms]];
     for (const [label, ms] of stats) {
-      const value = document.createElement("span");
-      value.textContent = label + " " + ms + " ms";
-      timing.append(value);
+      const metric = document.createElement("div");
+      const name = document.createElement("dt");
+      name.textContent = label;
+      const value = document.createElement("dd");
+      value.textContent = ms === null ? "—" : ms + " ms";
+      metric.append(name, value);
+      timing.append(metric);
     }
-    line.append(timing);
+    line.append(heading, timing);
+    if (!index && advice[result]) {
+      const hint = document.createElement("p");
+      hint.textContent = advice[result];
+      line.append(hint);
+    }
     return line;
   }));
+}
+
+function wakeHint(words) {
+  if (!words.length) {
+    $("helptext").textContent = "正在读取唤醒词…";
+    return;
+  }
+  const source = document.createDocumentFragment();
+  source.append("说");
+  words.forEach((text, n) => {
+    const word = document.createElement("span");
+    word.className = "wake-word";
+    word.textContent = text;
+    if (n) source.append("或");
+    source.append(word);
+  });
+  const hint = document.createElement("span");
+  hint.className = "wake-instruction";
+  hint.textContent = saved?.settings.local_asr ? "可连说指令" : "提示音后说指令";
+  source.append(hint);
+  $("helptext").replaceChildren(source);
 }
 
 function paint() {
   if (!current) return;
   const [phase, gain, output] = current.state.split(" · ");
-  if (!$("deviceInfo").classList.contains("warning"))
-    $("deviceInfo").textContent = current.running && output === "已释放音箱"
-      ? "本机唤醒 · 已释放音箱" : "唤醒词在本机识别";
+  describeDevices(output);
   running = current.running;
   const failed = !!current.detail || ["未启动","运行中断","连接中断"].includes(phase);
   const listening = phase === "等待唤醒";
@@ -325,15 +395,15 @@ function paint() {
   const mode = failed ? "error" : starting ? "pending" : running ? "on" : "off";
   main.dataset.mode = mode;
   hero.classList.toggle("playing", !failed && (playing || phase === "正在回答"));
-  $("status").textContent = phase === "连接中断" ? "状态不可用" : failed ? "需要检查" :
+  $("status").textContent = disconnected() ? "麦克风状态未知" : failed && running ? "麦克风已开启 · 请检查" : failed ? "需要检查" :
     current.testing ? "临时自检中" : starting ? "正在准备" : running ? "麦克风已开启" : "麦克风已关闭";
   if (running && current.wake_count) $("status").textContent += " · 唤醒 " + current.wake_count + " 次";
   const title = phase === "连接中断" ? phase : !running ?
     (failed ? "启动异常" : "开启语音助手") : phase === "请在提示音后说话" ? "正在聆听" : phase;
   if ($("active").textContent !== title) $("active").textContent = title;
-  $("helptext").textContent = failed ? (running ? "请查看下方提示" : "检查连接后重试") :
+  if (listening && running && !failed) wakeHint(words);
+  else $("helptext").textContent = failed ? (running ? "请查看下方提示" : "检查连接后重试") :
     !running ? "先开启麦克风，等显示「等待唤醒」再说话" :
-    listening ? "说" + spoken + (saved?.settings.local_asr ? "，可直接说指令" : "唤醒") :
     current.mic_check ? "临时收音，结束后自动关麦" :
     gain ? (gain === "音乐已静音" ? gain : gain.replace("音乐", "音量 ")) + " · 可唤醒" :
     phase === "请在提示音后说话" ? "听到提示音后，请说出指令" :
@@ -356,9 +426,13 @@ function devices(selection) {
     select.replaceChildren(new Option(net ? "自动 · 系统路由" : "系统默认", ""));
     for (const name of names) select.add(new Option(net ? name + " · " + available.network[name] : name, name));
     if (selection[key] && !names.includes(selection[key])) {
-      select.add(new Option(selection[key] + "（未检测到）", selection[key]));
+      const missing = !unavailable(key);
+      const extra = new Option((missing ? "未检测到 · " : "") + selection[key], selection[key]);
+      if (missing) extra.dataset.missing = "1";
+      select.add(extra);
     }
     select.value = selection[key];
+    select.disabled = unavailable(key);
   }
 }
 function apply(result) {
@@ -398,20 +472,37 @@ function apply(result) {
   summaries();
   paint();
 }
-async function refreshDevices() {
-  const [audio, network] = await Promise.allSettled([api("devices"),api("network")]);
+function describeDevices(output) {
   const warnings = [];
-  if (audio.status === "fulfilled") {
-    const {mic, speaker} = audio.value;
-    Object.assign(available, {mic, speaker});
-    if (!mic.length || !speaker.length) warnings.push("未检测到完整音频设备，请检查连接或声卡权限");
-  } else warnings.push("无法刷新声卡，请检查运行环境");
-  if (network.status === "fulfilled") available.network = network.value;
-  else warnings.push("无法刷新网络接口");
+  if (discovery.audio === "error") warnings.push("声卡列表读取失败");
+  else if (discovery.audio === "ready") {
+    if (!available.mic.length || !available.speaker.length) warnings.push("未检测到完整音频设备，请检查连接或声卡权限");
+    else if (["mic","speaker"].some(key => field(key).selectedOptions[0]?.dataset.missing))
+      warnings.push("已选音频设备未连接");
+  }
+  if (discovery.network === "error") warnings.push("网卡列表读取失败");
+  else if (field("network").selectedOptions[0]?.dataset.missing) warnings.push("已选网卡不可用");
+  const info = $("deviceInfo");
+  info.classList.toggle("warning", !!warnings.length);
+  info.textContent = warnings.length ? warnings.join("，") + "，请刷新" :
+    discovery.audio === "pending" ? "正在读取设备" :
+    current?.running && output === "已释放音箱" ? "本机唤醒 · 已释放音箱" : "唤醒词在本机识别";
+}
+async function refreshDevices(request) {
+  const [audio, network] = await Promise.allSettled([api("devices"),api("network")]);
+  if (request !== generation || !ready || modal()) return;
+  const names = list => Array.isArray(list) && list.every(v => typeof v === "string");
+  const audioOK = names(audio.value?.mic) && names(audio.value?.speaker);
+  const net = network.value;
+  const netOK = net && typeof net === "object" && !Array.isArray(net) && names(Object.values(net));
+  discovery.audio = audioOK ? "ready" : "error";
+  discovery.network = netOK ? "ready" : "error";
+  discovery.retryAt = audioOK && netOK ? Infinity : Date.now() + 15000;
+  available.mic = audioOK ? audio.value.mic : [];
+  available.speaker = audioOK ? audio.value.speaker : [];
+  available.network = netOK ? net : {};
   devices(readForm());
   summaries();
-  $("deviceInfo").classList.toggle("warning", !!warnings.length);
-  $("deviceInfo").textContent = warnings.join("。") || "唤醒词在本机识别";
   paint();
 }
 async function task(action) {
@@ -429,9 +520,12 @@ function openSheet(sheet) {
     fields: inputs().map(el => [el, el.value, el.checked, el.placeholder]),
     removed:new Set(removed), hidden:[...secretKeys].map(k => [k,$("clear-" + k).hidden])
   };
+  if (sheet === $("modelSheet")) $("audioProbe").open = false;
   sheet.showModal();
   sheet.querySelector(".editor").scrollTop = 0;
   if (sheet === $("musicSheet")) {
+    $("libraryReport").hidden = true;
+    switchMusicTab($("accountTab"));
     confirmRemoval(false);
     const output = $("previewSpeaker");
     output.replaceChildren(new Option("请选择音箱", ""));
@@ -457,6 +551,7 @@ function cancelSheet(sheet) {
   if (sheet === $("soundSheet") && micSession) return stopMicCheck();
   if (busy) return;
   if (sheet === $("soundSheet")) soundRequest++;
+  if (sheet === $("musicSheet")) musicStatusRequest++;
   for (const [el, value, checked, placeholder] of snapshot.fields) {
     if (el.type === "checkbox") el.checked = checked;
     else el.value = value;
@@ -491,7 +586,7 @@ $("undo").onclick = () => {
 };
 form.onsubmit = event => {
   event.preventDefault();
-  if (!dirty || !ready || busy || conflict || $("soundSheet").open) return;
+  if (!dirty || !ready || busy || conflict || disconnected() || $("soundSheet").open) return;
   const data = readForm();
   if (data.weather_city && !saved.cities.includes(data.weather_city.replace(/市$/, ""))) {
     note("请从列表选择城市，暂不支持的地区可选择邻近城市。", true);
@@ -511,15 +606,42 @@ form.onsubmit = event => {
     snapshot = null;
     apply(result);
     note("设置已应用");
-    current = await api("state");
-    paint();
+    await sync();
   });
 };
-for (const toggle of powers) {
-  toggle.onclick = () => task(async () => {
-    note();
-    current = await api(running ? "stop" : "start", {});
+function lostConnection(message) {
+  discovery.retryAt = 0;
+  current = {state:"连接中断", running, detail:message};
+  paint();
+}
+async function stopCapture() {
+  if (stopping) return;
+  stopping = true;
+  generation++;
+  controls();
+  try {
+    current = await api("stop", {});
     paint();
+  } catch {
+    lostConnection("未收到关麦确认，请刷新核对麦克风状态。");
+  } finally {
+    stopping = false;
+    controls();
+  }
+}
+for (const toggle of powers) {
+  toggle.onclick = () => running ? stopCapture() : task(async () => {
+    note();
+    try {
+      current = await api("start", {revision, stops:current.stops});
+      paint();
+    } catch (e) {
+      // A response may have been lost after opening the device. Offer stop
+      // until the actual state is known. Never automatically replay a start.
+      running = true;
+      await sync();
+      if (!disconnected()) note(e.message, true);
+    }
   });
 }
 function soundControls(disabled) {
@@ -702,6 +824,29 @@ $("speakerCheck").onclick = () => task(async () => {
     "若没听到，请检查音箱的 USB 输入模式、耳机插孔和实体音量。", !r.played || r.mixer_mute || r.mixer_percent === 0);
 });
 
+const musicTabs = Array.from($("musicTabs").querySelectorAll("[role=tab]"));
+function switchMusicTab(tab) {
+  for (const item of musicTabs) {
+    const selected = tab === item;
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    $(item.getAttribute("aria-controls")).hidden = !selected;
+  }
+  $("musicSheet").querySelector(".editor").scrollTop = 0;
+  confirmRemoval(false);
+  note();
+}
+for (const [i, tab] of musicTabs.entries()) {
+  tab.onclick = () => switchMusicTab(tab);
+  tab.onkeydown = e => {
+    const movement = {ArrowRight:i+1, ArrowLeft:i-1, Home:0, End:musicTabs.length-1};
+    if (!Object.hasOwn(movement, e.key) || busy) return;
+    e.preventDefault();
+    const next = musicTabs[(movement[e.key] + musicTabs.length) % musicTabs.length];
+    switchMusicTab(next);
+    next.focus();
+  };
+}
 function musicControls(disabled) {
   const builtin = field("music_mode").value === "builtin";
   $("builtinMusic").hidden = !builtin;
@@ -713,13 +858,21 @@ function musicControls(disabled) {
   $("bindMusic").disabled = locked || musicBound === null;
   $("unbindMusic").hidden = !musicBound;
   $("unbindMusic").disabled = $("confirmUnbind").disabled = locked;
-  const unavailable = disabled || (builtin ? !musicBound : !saved?.settings.music_username);
-  $("ping").disabled = $("musicCheck").disabled = unavailable;
-  $("musicPreview").disabled = unavailable || locked || !$("previewSpeaker").value;
+  const linked = builtin ? musicBound : !!saved?.settings.music_username;
+  const unlinked = builtin && musicBound === null ? "请在「账号设置」确认绑定状态。" :
+    "请先在「账号设置」" + (builtin ? "绑定飞牛音乐。" : "配置独立音桥。");
+  $("ping").disabled = $("musicCheck").disabled = disabled || !linked;
+  $("musicPreview").disabled = disabled || !linked || locked || !$("previewSpeaker").value;
   $("speakerTone").disabled = locked || dirty || !$("previewSpeaker").value;
   $("previewSpeaker").disabled = locked;
+  $("librarySource").textContent = builtin ? "内置音桥 · 飞牛音乐" : "独立音桥 · OpenSubsonic";
   $("musicTestHint").textContent = dirty ? "先应用更改，再打开本页测试已保存的连接。" :
-    "检查曲库会读取并解码一小段音乐，不会出声。";
+    !linked ? unlinked : "随机选曲、搜索曲名并解码前 3 秒，不会出声。";
+  const hint = running ? "请先在主页关麦，再试听音箱。" : dirty ? "请先应用更改，再试听音箱。" :
+    !available.speaker.length ? "没有可用音箱，请返回主页刷新设备。" :
+    !linked ? "音乐试听需要先绑定曲库，仍可测试提示音。" : "";
+  $("previewHint").textContent = hint;
+  $("previewHint").hidden = !hint;
   $("musicSheet").querySelector(".discard.dismiss").textContent = dirty ? "取消" : "关闭";
   $("musicSheet").querySelector(".commit").hidden = !dirty;
   if (!binding.open) return;
@@ -733,6 +886,7 @@ function musicControls(disabled) {
 function showBindingStatus(result) {
   if (typeof result?.bound !== "boolean") throw new Error("未能确认音乐账号状态");
   musicBound = result.bound;
+  $("libraryReport").hidden = true;
   $("musicStatus").textContent = musicBound ? "已绑定" : "未绑定";
   $("musicStatus").classList.toggle("bound", musicBound);
   summaries();
@@ -756,6 +910,7 @@ async function refreshMusicStatus() {
   }
 }
 field("music_mode").onchange = () => {
+  musicStatusRequest++;
   confirmRemoval(false);
   if (field("music_mode").value === "builtin") refreshMusicStatus();
 };
@@ -836,10 +991,37 @@ $("confirmUnbind").onclick = () => task(async () => {
   note(musicBound ? "未能解除绑定，请重试。" : "已解除绑定，本机音乐会话已移除。", musicBound);
 });
 $("ping").onclick = () => task(async () => { await api("ping", {}); note("音桥连接成功"); });
+function showLibraryReport({timings_ms: times, retry_stage: retry}) {
+  if (!times) return;
+  const stages = {session:"连接",list:"取列表",search:"搜曲名",download:"取音频",decode:"解码"};
+  const labels = Object.keys(stages).filter(k => Number.isInteger(times[k]));
+  const peak = Math.max(1, ...labels.map(k => times[k]));
+  const duration = ms => ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(2) + " 秒";
+  $("libraryStages").replaceChildren(...labels.flatMap(k => {
+    const label = document.createElement("dt");
+    label.textContent = stages[k] + (k === retry ? " · 已重试" : "");
+    label.classList.toggle("retry", k === retry);
+    const size = document.createElement("dd");
+    size.className = "duration";
+    const bar = document.createElement("span");
+    bar.className = "bar";
+    bar.setAttribute("aria-hidden", "true");
+    bar.style.setProperty("--ratio", times[k] / peak * 100 + "%");
+    const value = document.createElement("span");
+    value.className = "time";
+    value.textContent = duration(times[k]);
+    size.append(bar, value);
+    return [label, size];
+  }));
+  $("libraryTotal").textContent = duration(labels.reduce((sum, k) => sum + times[k], 0));
+  $("libraryReport").hidden = false;
+}
 function checkMusic(play) {
   return task(async () => {
+    $("libraryReport").hidden = true;
     note(play ? "正在准备低音量试听…" : "正在检查曲库与解码，不会出声…");
     const r = await api("music-check", play ? {play:true, speaker:$("previewSpeaker").value} : {});
+    showLibraryReport(r);
     const retry = r.retried ? "曲库查询超时，已重试一次。" : "";
     if (!r.found) return note(retry + "没有找到曲目，请核对曲库和账号权限。", true);
     const search = retry + (r.searched ? "曲名搜索命中" : "已从随机列表取得曲目，曲名搜索未命中");
@@ -861,6 +1043,9 @@ $("speakerTone").onclick = () => task(async () => {
   const result = r.played ? "已送出两声提示音" : "未能完整送出提示音";
   note(result + "，峰值 " + r.peak + "。" + path + "，" + mixer + "。", !r.played || r.mixer_mute || r.mixer_percent === 0);
 });
+$("audioProbe").querySelector("summary").onclick = event => {
+  if (busy) event.preventDefault();
+};
 $("audioCancel").onclick = async () => {
   try { await api("audio-cancel", {}); }
   catch { note("未收到停止确认，请检查设备状态", true); }
@@ -916,39 +1101,46 @@ $("dialogueTest").onclick = () => task(async () => {
 $("probe").onclick = () => task(async () => { await api("agent-check", {}); note("已找到语音助手，尚未发起对话"); });
 async function sync(force = false) {
   const request = ++generation;
-  const state = await api("state");
-  if (request !== generation || (!force && busy)) return;
-  current = state;
-  if (!saved || force || (state.revision !== revision && !conflict)) {
-    const result = await api("settings");
-    if (request !== generation || (!force && busy)) return;
-    if (dirty || modal()) conflict = result.revision !== revision;
-    else {
-      apply(result);
-      if (!force) note("已同步其他窗口的设置");
-    }
-  }
-  if (conflict && !modal()) note("其他窗口已更改设置。请重新载入后再编辑。", true);
-  paint();
-}
-async function poll() {
-  if (!busy && !document.hidden) {
-    try { await sync(); }
-    catch {
-      if (!busy) {
-        current = {state:"连接中断", running, detail:"暂时无法读取状态，请检查网关连接。"};
-        paint();
+  try {
+    const state = await api("state");
+    if (request !== generation || stopping) return;
+    if (typeof state?.running !== "boolean" || typeof state.state !== "string")
+      throw new Error("无法确认麦克风状态，请刷新。");
+    const changed = JSON.stringify(state) !== JSON.stringify(current);
+    current = state;
+    if (!saved || force || (state.revision !== revision && !conflict)) {
+      // Even a slow or failed settings read must not hide a known open mic.
+      if (running !== state.running) paint();
+      const initial = !saved;
+      const result = await api("settings");
+      if (request !== generation || stopping) return;
+      if (dirty || modal()) conflict = result.revision !== revision;
+      else {
+        apply(result);
+        if (!force && !initial) note("已同步其他窗口的设置");
       }
     }
+    if (conflict && !modal()) note("其他窗口已更改设置。请重新载入后再编辑。", true);
+    if (changed || force || conflict) paint();
+    if (ready && !modal() && (force || Date.now() >= discovery.retryAt)) await refreshDevices(request);
+  } catch (e) {
+    if (request === generation) lostConnection(e.message || "暂时无法读取状态，请检查网关连接。");
   }
+}
+async function poll() {
+  if (!busy && !stopping && !document.hidden) await sync();
   setTimeout(poll, 1200);
 }
 function refresh() {
   return task(async () => {
     note();
-    await sync(true);
-    if (ready) await refreshDevices();
+    $("refresh").setAttribute("aria-busy", "true");
+    try { await sync(true); }
+    finally { $("refresh").removeAttribute("aria-busy"); }
   });
 }
 $("refresh").onclick = refresh;
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !busy && !stopping) sync();
+});
 refresh().finally(poll);

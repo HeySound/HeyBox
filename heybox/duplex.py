@@ -8,7 +8,7 @@ from time import monotonic, sleep
 
 from .audio import AudioError, MAX_FRAMES, OUTPUT_RATE, Player, cue
 from .models import ModelError
-from .music import MusicError
+from .music import DownloadCancel, MusicError
 from .speech_text import make_speakable
 from .turns import Turn
 
@@ -121,6 +121,7 @@ class _Job:
         self.announcement = announcement
         self.stats = Turn() if announcement is None else None
         self.cancel = threading.Event()
+        self.music_io = DownloadCancel(self.cancel)
         self.frames = queue.Queue(maxsize=MAX_FRAMES + 1)  # One utterance and an end marker.
         self.output = PromptStream(self.cancel)
         self.state = "正在识别"
@@ -154,7 +155,7 @@ class _Job:
             harness = self.box.harness
             previous, harness.status = harness.status, self._status
             try:
-                answer = harness.handle(text, cancel=self.cancel, stream=True)
+                answer = harness.handle(text, cancel=self.cancel, stream=True, music_io=self.music_io)
             finally:
                 harness.status = previous
                 self.stats.route = harness.route
@@ -260,6 +261,9 @@ class DuplexTurn:
                     finally:
                         if not completed:
                             job.cancel.set()
+                            # Wake a stalled library lookup or transfer immediately so
+                            # the replacement command can use the single worker.
+                            job.music_io.cancel()
                             self.player.interrupt()
                         if job.stats is not None:
                             job.stats.send(self.box.status, result)
