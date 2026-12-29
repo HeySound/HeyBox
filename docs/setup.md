@@ -2,7 +2,7 @@
 
 ## 从应用中心安装
 
-本页说明 1.1.6 开发者预览。公开正式版 1.1.5 的按钮名称和音乐检查位置见[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
+本页说明 [1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)。应用中心正式版 1.1.5 的按钮名称和音乐检查位置见[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
 
 1. 以管理员身份登录飞牛 NAS 的桌面。远程可使用 [FN Connect](https://fnos.net/)。
 2. 打开「应用中心」，安装 Python 3.12，搜索 **HeyBox**，确认开发者为 **HeySound**。新装选「安装」，已有版本选「更新」。如已是当前版本，点「打开」。

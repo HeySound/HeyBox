@@ -1,10 +1,10 @@
-# HeyBox 1.1.6 开发者预览
+# HeyBox 1.1.6 预发布版
 
-“你好小飞播放音乐”和“小飞小飞查询时间”可以一口气说完。用内置识别时，连说可能略过提示音。分两步说也可以。用外部识别时，请等提示音结束再说指令。
+使用内置识别，试试连说「你好小飞播放音乐」「小飞小飞现在几点了」。连说时可能略过提示音。若指令没有听全，或使用外部识别，请先说唤醒词，等提示音结束再说指令。
 
-**2026 年 12 月 30 日**　已在登记的测试机上从飞牛应用中心升级。公开正式版仍是 [HeyBox 1.1.5](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)。日常安装请登录自己的飞牛桌面，在「应用中心」搜索 HeyBox，核对开发者为 HeySound。支持 Intel / AMD x86_64、fnOS 1.1.3100 或以上，依赖应用中心的 Python 3.12。
+**2026 年 12 月 30 日**　1.1.6 已在登记的测试机上升级并提交飞牛审核。[预发布工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)供开发者[本机打包](local-build.md)验证。提交时公开正式版为 [HeyBox 1.1.5](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)。日常安装请登录自己的飞牛桌面，在「应用中心」搜索 HeyBox，核对开发者为 HeySound。支持 Intel / AMD x86_64、fnOS 1.1.3100 或以上，依赖应用中心的 Python 3.12。
 
-[飞牛官网](https://fnnas.com/) · [预览版配置指南](setup.md) · [基础指令](basic.md) · [分项测试](validation.md) · [正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)
+[飞牛官网](https://fnnas.com/) · [预发布版配置指南](setup.md) · [基础指令](basic.md) · [分项测试](validation.md) · [正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)
 
 ## 这次更新
 

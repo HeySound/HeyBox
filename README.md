@@ -1,11 +1,11 @@
 <p align="center"><img src="fnos/ICON_256.PNG" alt="HeyBox" width="112"></p>
 <h1 align="center">HeyBox</h1>
 
-**把飞牛 NAS 变成支持全双工语音对话的中文智能音箱。** 接上麦克风和音箱，试试「小飞小飞查询时间」。绑定飞牛音乐后，一口气说「你好小飞播放音乐」。回答还没说完，重新唤醒就能打断。
+**把飞牛 NAS 变成支持全双工语音对话的中文智能音箱。** 接上麦克风和音箱，试试「小飞小飞现在几点了」。绑定飞牛音乐后，一口气说「你好小飞播放音乐」。回答还没说完，重新唤醒就能打断。
 
 [飞牛 fnOS 官网](https://fnnas.com/) · [1.1.6 更新与截图](docs/release-1.1.6.md) · [安装与配置](docs/setup.md) · [Windows 显卡接入](docs/windows.md) · [测试记录](docs/validation.md) · [TODO](#todo)
 
-> **当前分支为 1.1.6 开发者预览。** 下文的界面和操作以这一版为准。飞牛应用中心与 GitHub 公开正式版均为 [1.1.5](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)，已有用户可查看[正式版配置说明](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
+> **[1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)** 已于 2026 年 12 月 30 日提交飞牛审核。下文界面以这一版为准。日常使用推荐飞牛应用中心的 [1.1.5 正式版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)，操作见[正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
 
 ## 从飞牛应用中心安装
 
@@ -36,7 +36,7 @@
 
 **点歌可以少装一个服务。** 新装默认使用[内置音桥](bridge/README.md)，在「飞牛音乐」绑定同一台 NAS 上的曲库，无需另开管理端口。升级会保留已配置的独立音桥。「曲库检查」可以[静音检查搜索与解码](docs/setup.md#飞牛音乐绑定与检查)，并查看每一步的耗时。要听声音，请另选「音箱试听」。
 
-> **1.1.6 验证范围**　飞牛测试机从 1.1.5 原位升级。两轮独立音桥检查均命中曲名并静音解码 3 秒，两组局域网问答都正确回答了追问。连说和打断使用合成语音验证。现场真人连说、音箱出声、与 HeyPlay 共用设备和内置音桥真实绑定仍需实测。[查看分版本记录](docs/validation.md)
+> **1.1.6 验证范围**　飞牛测试机从 1.1.5 原位升级。两轮独立音桥检查均命中曲名并静音解码 3 秒，两组局域网问答都正确回答了追问。连说和打断使用合成语音验证，弱声和部分短指令仍会漏听或误识别。真人连说、音箱出声、与 HeyPlay 共用设备和内置音桥真实绑定仍需实测。[查看分版本记录](docs/validation.md)
 
 ## 从麦克风到音箱
 
@@ -142,7 +142,7 @@ flowchart TD
 
 ## 开发与构建
 
-日常使用推荐从飞牛应用中心安装正式版。[1.1.5 发行工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)含该版本的三套语音模型及运行依赖，可按[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/local-build.md)打包。1.1.6 预览工程尚未公开下载。开发者可在本分支用下方命令从源码构建预览版。
+预先备好模型和 Linux 依赖的工程可直接用 fnpack 打包。选择 [1.1.6 预发布工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)和[打包指南](docs/local-build.md)，或 [1.1.5 正式版工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)和[正式版指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/local-build.md)。从源码构建请使用下方命令。
 
 准备 Python 3.12、Go 1.23+、uv 和 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) 后运行以下命令。权重在构建时下载并核对 SHA-256，不进入 Git。
 
