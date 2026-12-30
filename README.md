@@ -7,6 +7,10 @@
 
 > **[1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)** 已于 2026 年 12 月 30 日提交飞牛审核。下文界面以这一版为准。日常使用推荐飞牛应用中心的 [1.1.5 正式版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)，操作见[正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
 
+<p align="center">
+  <a href="#你好小飞"><img src="https://github.com/user-attachments/assets/3fc5d8a4-8631-4977-88b8-8e54854e6327" width="640" alt="观看 HeyBox 短片《你好小飞》，22 秒，中英双语"></a>
+</p>
+
 ## 从飞牛应用中心安装
 
 **正式版 1.1.5** 已在飞牛应用中心上线。支持 Intel / AMD x86_64，要求 fnOS 1.1.3100 或以上及应用中心的 Python 3.12。
@@ -27,6 +31,12 @@
 **全双工语音对话**支持同时采集和播放。等模型回答、合成语音或播报时，本地唤醒词检测仍在工作。再次唤醒会中止上一轮播报。直接插话、免唤醒接话和端到端统一语音模型仍在 [TODO](#todo) 中。
 
 等待唤醒和暂停音乐后，HeyBox 会释放音箱，方便 HeyPlay 等应用使用。遇到漏听，关麦前打开「语音指南 → 最近的唤醒记录」，查看[处理结果和耗时](docs/interface.md#先检查麦克风和音箱)。关麦会清空本次记录。
+
+## 你好小飞
+
+回答还没说完，想换个问题？说「小飞小飞」重新唤醒，就能打断播报。短片使用 1.1.5 面板和模拟对话，AI 问答需接入模型。
+
+https://github.com/user-attachments/assets/9facb3fb-0133-4c81-98e0-d60573a21012
 
 ## 唤醒、声音与点歌
 
