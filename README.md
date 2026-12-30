@@ -8,7 +8,7 @@
 > **[1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)** 已于 2026 年 12 月 30 日提交飞牛审核。下文界面以这一版为准。日常使用推荐飞牛应用中心的 [1.1.5 正式版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)，操作见[正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
 
 <p align="center">
-  <a href="#你好小飞"><img src="https://github.com/user-attachments/assets/3fc5d8a4-8631-4977-88b8-8e54854e6327" width="640" alt="观看 HeyBox 短片《你好小飞》，22 秒，中英双语"></a>
+  <a href="#你好小飞"><img src="https://github.com/user-attachments/assets/c6e82c43-363e-43eb-a9df-34f4908ad529" width="640" alt="观看 HeyBox 短片《你好小飞》，基础模式与 AI 对话，30 秒，中英双语"></a>
 </p>
 
 ## 从飞牛应用中心安装
@@ -34,9 +34,9 @@
 
 ## 你好小飞
 
-回答还没说完，想换个问题？说「小飞小飞」重新唤醒，就能打断播报。短片使用 1.1.5 面板和模拟对话，AI 问答需接入模型。
+「你好小飞，五分钟倒计时。」基础模式下，报时、设闹钟和倒计时都在 NAS 本地完成，无需大模型。接入模型后，还能问「为什么天空是蓝色的？」想换个问题时，说「小飞小飞」重新唤醒就能打断播报。短片使用 1.1.5 面板，指令和对话均为示意。
 
-https://github.com/user-attachments/assets/9facb3fb-0133-4c81-98e0-d60573a21012
+https://github.com/user-attachments/assets/2f1ccdf8-b3b8-4277-bee7-4f69adc4b840
 
 ## 唤醒、声音与点歌
 
