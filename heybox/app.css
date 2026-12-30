@@ -172,7 +172,18 @@ body:has(dialog[open]){overflow:hidden}
 #group-chat h3{display:none}
 .editor #wake{padding:5px 15px;border-radius:18px;background:var(--paper)}
 #group-tts,.editor #wake .check+.check{border-top:1px solid var(--line)}
-#group-tts{padding-top:15px}
+#group-tts{padding-top:12px}
+#voiceSheet .provider>.check,#voiceSheet .provider>p,#localVoice,#voiceFallback{margin-top:6px}
+#voiceSheet .editor p{font-size:13px}
+#voiceCheck{width:100%;margin-top:10px}
+@media(min-width:520px){
+  #localVoice:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:end}
+  #voiceCheck{grid-area:1/2;min-height:46px;min-width:148px;margin:0;border-radius:14px}
+  #voiceFallback{grid-column:1/-1}
+}
+#voiceSheet .provider+.provider{margin-top:10px}
+#voiceSheet .editor>p{margin-top:10px}
+#localVoice select{scroll-margin-bottom:66px}
 form dialog[open],#musicBinding[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
 form .dialog-top,#musicBinding .dialog-top{margin:0;position:static;flex:none}
 .editor{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:4px 24px 20px}

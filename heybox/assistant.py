@@ -103,6 +103,23 @@ class LiveAudio:
         self.recorder = Recorder()
         self.echo = None
         self._open(config, self.recorder)
+        self._active_voice = None
+        self._choose_voice()
+
+    def _choose_voice(self):
+        # Keep the saved preference. In duplex mode an inactive canceller
+        # can make the new voice mask a second wake during playback.
+        voice = self.config.get("local_voice", "vits") if self.config.get("local_tts") else None
+        if voice and self.config.get("duplex") and (self.echo is None or not self.echo.active):
+            voice = "vits"
+        if self._active_voice and voice != self._active_voice and voice != "vits":
+            from .local import release_vits
+            release_vits()
+        if self._active_voice == "luchuan" and voice != "luchuan":
+            from .mili import worker
+            worker.close()
+        self._active_voice = voice
+        self.assistant.models.local_voice = voice or "vits"
 
     def _close_echo(self):
         if self.echo is not None:
@@ -149,7 +166,8 @@ class LiveAudio:
             elif changed - {"autorun", "volume"}:
                 wake.reset()
             assistant = self.assistant
-            if changed - {"autorun", "volume", "wake", "wake_boost", "mic", "speaker", "duplex", "aec"}:
+            if changed - {"autorun", "volume", "wake", "wake_boost", "mic", "speaker", "duplex", "aec",
+                          "local_voice"}:
                 assistant = Assistant(config, self.player, self.status)
                 if "local_asr" in changed:
                     assistant.models.prepare_asr()
@@ -182,10 +200,16 @@ class LiveAudio:
             # Never process buffered speech from an old device or provider in a new context.
             self.recorder.flush()
             self.config, self.wake, self.assistant = config, wake, assistant
+            self._choose_voice()
             return True
         finally:
             if switching:
                 self.player.duck = False
+            # Use the committed configuration, including when an attempted
+            # switch preloaded ASR but a new device failed and we rolled back.
+            if "local_asr" in changed and not self.config["local_asr"]:
+                from .local import recognizer
+                recognizer.cache_clear()
 
     def alert(self, message):
         self.player.duck = True
@@ -198,6 +222,7 @@ class LiveAudio:
             self.player.duck = False
 
     def converse(self, announcement=None):
+        self._choose_voice()  # An active DSP may have shut down since the previous turn.
         if self.config.get("duplex"):
             return DuplexTurn(self.assistant, self.recorder, self.wake).run(announcement)
         if announcement is not None:
@@ -220,8 +245,17 @@ def run(config, status, requests=None):
         player = session.player
         prev = None
         detail = ""
+        idle_frames = 0
         while True:
             player.release_idle()
+            # Roughly every five seconds, only between turns. No timer thread,
+            # no locking on the audio callback and no cold ASR after idle.
+            idle_frames += 1
+            if idle_frames >= 250:
+                idle_frames = 0
+                if session.config.get("local_tts"):
+                    from .local import release_idle
+                    release_idle(session._active_voice)
             if requests is not None and not requests.empty():
                 acknowledge = requests.get_nowait()
                 success = False
@@ -262,6 +296,8 @@ def run(config, status, requests=None):
             if (not notice and session.config.get("duplex") and session.config.get("aec")
                     and (session.echo is None or not session.echo.active)):
                 notice = "WebRTC 回声消除不可用，正在使用原始输入。请检查运行库或关闭软件回声消除。"
+                if session.config.get("local_tts") and session.config.get("local_voice") == "luchuan":
+                    notice = "WebRTC 回声消除不可用，全双工播报已改用原声。"
             if (state, notice) != prev:
                 status(state, notice)
                 prev = (state, notice)

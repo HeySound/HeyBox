@@ -111,6 +111,10 @@ class Handler(server.Handler):
             return {"report": settings.load()["weather_city"] + "今天多云。"}
         if route == "/model-check":
             return {"matched": True}
+        if route == "/voice-check":
+            voice = data["local_voice"]
+            return {"voice": voice, "rate": 24000 if voice == "luchuan" else 8000,
+                    "elapsed_ms": 320, "duration_ms": 3100}
         if route == "/model-dialogue":
             return {"matched": True, "first_ms": 2450, "followup_ms": 1810}
         if route == "/audio-check":
@@ -149,6 +153,7 @@ class Handler(server.Handler):
 def main():
     net = {"eth0": "192.0.2.20", "enp2s0": "192.0.2.32"}
     with TemporaryDirectory() as tmp, patch.dict(os.environ, TRIM_PKGETC=tmp), \
+            patch("heybox.mili.worker.available", return_value=True), \
             patch.object(server, "get_devices", return_value=DEVICES), \
             patch.object(server.network, "interfaces", return_value=net), \
             ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:

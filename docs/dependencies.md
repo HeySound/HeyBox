@@ -6,10 +6,10 @@
 
 已有[完整工程](local-build.md)时可直接本机打包。若从源码重建，按下文准备工具和依赖。
 
-在仓库根目录使用 Python 3.12、Go 1.23 或更新版本、[uv](https://docs.astral.sh/uv/) 和[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)。本次重建使用 Go 1.27.5、uv 0.11.32、fnpack 1.3.4。后者可用 `fnpack --help` 查看版本。
+在仓库根目录使用 Python 3.12、Go 1.23 或更新版本、[Rust 工具链和 musl 目标](#本地中文合成程序)、[uv](https://docs.astral.sh/uv/) 和[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)。本次重建使用 Rust 1.101.0、Go 1.27.5、uv 0.11.32、fnpack 1.3.4。后者可用 `fnpack --help` 查看版本。
 
 ```sh
-# 可选，直接运行源码时在 models/ 准备三种语音模型
+# 可选，直接运行源码时准备唤醒、识别与原声模型
 python3 scripts/prepare_model.py
 
 # 构建时独立下载和校验模型，不读取工作区的 models/
@@ -49,6 +49,31 @@ uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-m
 [Zipformer 中文 ASR 14M](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/tree/204ad334e2e683fd295359930cc16fc0432a23ac) 的[官方包](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23.tar.bz2) SHA-256 为 `2cbd71b640d9c37d3784f29367333a4577b0398b62e9deeed418170b081cba8b`。归档与模型卡标注 Apache-2.0。保留 README、tokens 和 epoch-99-avg-1 的三份 INT8 文件，放到 `app/models/asr/`。
 
 [AISHELL-3 VITS](https://huggingface.co/csukuangfj/icefall-tts-aishell3-vits-low-2024-04-06/blob/57345c004e13ed640e408c4c29ab56187b18f065/README.md) 的[官方包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2) SHA-256 为 `ab468db3a3308cdd861495e0db2f25d79418a0c00639f74944c7cdf5dd8c6ec1`。模型卡标注 Apache-2.0，打包的 model.onnx 与上游 exp/vits-epoch-960.onnx 的 SHA-256 相同。保留 model、lexicon、tokens、speakers 和 phone、date、number 三份 FST，放到 `app/models/tts/`。使用说话人编号 21。
+
+## 本地中文合成程序
+
+1.2.0 增加可选的陆川音色。现成的 fnpack 工程已包含编译产物和模型。只有从源码构建才需要 Cargo、rustc 与 `x86_64-unknown-linux-musl` 标准库。使用 rustup 的构建机可执行以下命令。
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo fetch --locked --manifest-path native/mili/Cargo.toml
+./scripts/build.sh
+```
+
+[构建脚本](../scripts/build_voice.py) 使用 [Cargo.lock](../native/mili/Cargo.lock) 固定版本、静态链接 musl、重映射本机路径并检查 Linux ELF 架构。随包的 `app/notices/heybox-mili-source.zip` 包含适配器、构建脚本和 Rust 标准库声明。构建脚本读取工具链附带的声明，路径为 `rustc --print sysroot` 下的 `share/doc/rust/COPYRIGHT-library.html`。发布工程重新构建两个辅助程序，检查源码压缩包、二进制内容以及模型目录摘要。
+
+| 组件 | 版本、来源及声明 |
+| --- | --- |
+| 中文前端 | [mili-tts 03ea40c](https://github.com/kevinzhow/mili-tts/tree/03ea40c0c4fb2c9403ba76f497219a663e96d35f) 的 zh_frontend，启用 neural-yomi。保留 Apache-2.0 和上游 NOTICE、分词及拼音词典声明。 |
+| 推理与 GGUF | [chibi-core 与 chibi-tts 114bf31](https://github.com/kevinzhow/chibi_tts_flutter/tree/114bf3142e45d5c21ad97385ec8c7d8a7a0c151d)。保留上游 Apache-2.0、NOTICE 和 Rust 依赖许可，静态链接 [musl 1.2.5](https://musl.libc.org/releases/musl-1.2.5.tar.gz)。 |
+| 声学与读音模型 | [mili-tts 权重 5e3e9c7](https://huggingface.co/kevinzhow/mili-tts/tree/5e3e9c79d4d21f04d1265e3c804919a327c05246) 中的陆川 Q8_0 和中文读音 Q8_0，分别为 5,054,720 和 3,003,648 字节，保留权重的 Apache-2.0 与 NOTICE。 |
+
+完整声明在 [docs/notices/mili](notices/mili/) 和安装包 `app/notices/mili` 中。适配层只调整部分读音、停顿与音量，不改权重。NAS 运行时只用本地文件和匿名管道。构建机可设置 `MILI_MODELS` 指向保留上游两级目录结构的本地模型根目录。未设置时从上述固定版本下载。两种路径均校验精确大小和 SHA-256。
+
+```text
+52a472d3fd8bb9e5ace8933175054f165fe993551ee9b67573cf2f334b129ddc  mili-tts-zh/mili-tts-zh-luchuan-q8_0.gguf
+fb2c694ef77499d2764ba3dc23f904cedc418f1d611543b41b36e54754bfa476  mili-yomi-zh/mili-yomi-zh-q8_0.gguf
+```
 
 ## 轮子中的原生库
 

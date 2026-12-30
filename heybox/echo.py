@@ -1,4 +1,5 @@
 """Bounded playback reference for WebRTC acoustic echo cancellation on the NAS."""
+from collections import deque
 from threading import Lock
 
 import numpy as np
@@ -19,6 +20,8 @@ class EchoCanceller:
         self._remaining = 0
         self._quiet = 0
         self._processor = None
+        self._dry = deque(maxlen=20)
+        self.monitor_wake(False)
         try:
             from pywebrtc_audio import AudioProcessor
             self._processor = AudioProcessor(sample_rate=16000, echo_cancellation=True,
@@ -42,6 +45,41 @@ class EchoCanceller:
                 if len(self._buf) > self._limit:
                     del self._buf[:-self._limit]
 
+    def monitor_wake(self, enabled, *, interrupted=False):
+        """Only a spoken prompt may establish a dry near-end window."""
+        # A joined command can straddle the 20 ms block that confirms a wake.
+        # Don't switch filters mid-syllable. Spend at most the remaining budget,
+        # ending it on a new reference, quiet input, flush or another prompt.
+        self._carry = min(self._preserve, 32) if interrupted and not enabled else 0
+        self._monitor = enabled
+        self._dry.clear()
+        self._preserve = 0
+
+    def _near_speech(self, near, far):
+        # Headphones or hardware echo cancellation can leave no detectable
+        # return. In that case a second canceller may erase the first syllable
+        # of an interruption. Keep just 400 ms of flags, no extra samples.
+        if not self._monitor:
+            if not self._carry:
+                return False
+            if self._quiet > 2 or np.any(far):
+                self._carry = 0
+                return False
+            self._carry -= 1
+            return True
+        if np.mean(np.square(near, dtype=np.float32)) <= 12**2:
+            self._dry.append(np.mean(np.square(far, dtype=np.float32)) >= 155**2)
+        else:
+            # Require at least 320 ms of very quiet input, with active
+            # playback during 220 ms or more of the preceding 400 ms.
+            if len(self._dry) >= 16 and sum(self._dry) >= 11:
+                self._preserve = 95
+            self._dry.clear()
+        if not self._preserve:
+            return False
+        self._preserve -= 1
+        return True
+
     def process(self, frame):
         proc = self._processor
         if proc is None or len(frame) != 640:
@@ -58,6 +96,8 @@ class EchoCanceller:
             self._remaining -= 1
         else:
             self._quiet = 0
+            self._dry.clear()
+            self._preserve = self._carry = 0
             return frame
         # Mix both channels and average each 3 input samples in wider precision.
         # Zero-pad an underrun instead of replaying an old reference.
@@ -68,10 +108,12 @@ class EchoCanceller:
         # Keep training the filter and allow 40 ms for buffered near-end speech
         # before discarding a synthetic transient. Never gate normal soft speech.
         self._quiet = self._quiet + 1 if near.min() >= -4 and near.max() <= 4 else 0
+        preserve = self._near_speech(near, far)
         try:
+            # Continue to train WebRTC even during the short wake window.
             clean = proc.process(near, far)
             if clean.shape == (320,) and clean.dtype == np.int16:
-                return frame if self._quiet > 2 else clean.tobytes()
+                return frame if self._quiet > 2 or preserve else clean.tobytes()
         except (RuntimeError, ValueError, OSError):
             pass
         self.close()
@@ -79,10 +121,12 @@ class EchoCanceller:
 
     def flush(self):
         """Drop references for discarded microphone frames, keeping the trained filter."""
+        self.monitor_wake(False)
         with self._lock:
             self._buf.clear()
 
     def close(self):
+        self.monitor_wake(False)
         with self._lock:
             self._processor = None
             self._buf.clear()

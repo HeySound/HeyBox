@@ -1,0 +1,17 @@
+[package]
+name = "heybox-mili"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+chibi-core = { git = "https://github.com/kevinzhow/chibi_tts_flutter.git", rev = "114bf3142e45d5c21ad97385ec8c7d8a7a0c151d" }
+chibi-tts = { git = "https://github.com/kevinzhow/chibi_tts_flutter.git", rev = "114bf3142e45d5c21ad97385ec8c7d8a7a0c151d" }
+zh_frontend = { git = "https://github.com/kevinzhow/mili-tts.git", rev = "03ea40c0c4fb2c9403ba76f497219a663e96d35f", features = ["neural-yomi"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

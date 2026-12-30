@@ -209,7 +209,7 @@
       </div>
     </section>
   </fieldset>
-  <div class="foot"><span class="device-line"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5z"/><path d="m8.7 11.8 2.3 2.3 4.5-4.7"/></svg><span id="deviceInfo" role="status">正在读取设备</span></span><span>HeyBox 1.1.6</span></div>
+  <div class="foot"><span class="device-line"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5z"/><path d="m8.7 11.8 2.3 2.3 4.5-4.7"/></svg><span id="deviceInfo" role="status">正在读取设备</span></span><span>HeyBox 1.2.0</span></div>
   <div class="actions glass" id="applybar">
     <p id="changes" role="status"></p>
     <button type="button" class="discard" id="undo" hidden>取消</button>
@@ -291,14 +291,22 @@
       <div class="provider">
         <h3>对话方式</h3>
         <label class="check"><input type="checkbox" name="duplex" role="switch">全双工语音对话</label>
-        <p>播报时再说唤醒词可打断回答。内置识别边听边转写，长回答分句合成、连续播放。</p>
+        <p>播报时再说唤醒词即可打断。长回答分句合成，连续播放。</p>
         <label class="check" id="aecChoice"><input type="checkbox" name="aec" role="switch">WebRTC 回声消除</label>
         <p id="compatHint" hidden>兼容模式会等播报结束后再监听。外部流式选项暂停生效。</p>
       </div>
-      <p>关闭内置选项后，可分别使用 NAS 本机、局域网或云端的语音服务。</p>
+      <p>关闭内置选项，可切换到本机、局域网或云端服务。</p>
       <div id="voiceProviders"></div>
+      <div id="localVoice" hidden>
+        <label>内置播报音色<select name="local_voice" aria-describedby="voiceFallback">
+          <option value="vits">原声 · VITS</option>
+          <option value="luchuan">陆川 · mili-tts</option>
+        </select></label>
+        <p id="voiceFallback" aria-live="polite">保存后可在「麦克风自检」中试听。</p>
+        <button type="button" class="secondary" id="voiceCheck" aria-describedby="voiceFallback">静音检查所选音色</button>
+      </div>
       <label id="voiceField">合成音色<input name="voice" spellcheck="false"></label>
-      <p>外部识别服务会收到唤醒后的指令录音，合成服务会收到待朗读文本。更换地址请重填密钥。</p></div>
+      <p id="voicePrivacy" hidden></p></div>
     <div class="dialog-actions">
       <p class="feedback" role="status"></p>
       <button type="button" class="discard dismiss">取消</button>

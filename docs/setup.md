@@ -2,7 +2,7 @@
 
 ## 从应用中心安装
 
-本页说明 [1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)。应用中心正式版 1.1.5 的按钮名称和音乐检查位置见[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
+本页说明 [1.2.0 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.2.0)。应用中心正式版 1.1.6 请参考[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.6/docs/setup.md)。
 
 1. 以管理员身份登录飞牛 NAS 的桌面。远程可使用 [FN Connect](https://fnos.net/)。
 2. 打开「应用中心」，安装 Python 3.12，搜索 **HeyBox**，确认开发者为 **HeySound**。新装选「安装」，已有版本选「更新」。如已是当前版本，点「打开」。
@@ -92,6 +92,15 @@ appcenter-cli start heybox
 - [内置流式识别和分句合成](stream-local.md)无需配置端点。外接实时识别可填 [sherpa-onnx WebSocket](online-asr.md) 完整地址，如 `ws://gpu.local:6006/`，唤醒后的语音会实时传到该服务。明文 WS 限本机或可信局域网，公网需 WSS。
 - HTTP 识别、问答和合成分别提供[转写事件、SSE 文本和 PCM 音频](stream-remote.md)。默认均关闭。各项只在服务支持时开启。开启流式回答后，点「测试两轮问答」会按保存的协议测试。
 
+## 本地音色与静音检查
+
+在「识别与合成」开启内置中文合成。新装和旧设置都选原声 · VITS（8 kHz）。想尝试更轻的中文男声，可选陆川 · mili-tts（24 kHz）。开麦期间可以切换并应用，无需重新选择设备。全双工的陆川播报需要 WebRTC 回声消除正常工作。关闭全双工时，无需回声消除即可使用陆川。
+
+- **关麦后检查**　选择一种音色，点「静音检查所选音色」。每次在新进程中合成同一句固定短句并检查格式、电平和时长。不会替换音色、播放声音、开麦、联系外部服务或保存设置。耗时包含本次加载和合成，与热机延迟不同。
+- **实际试听**　应用更改后进入「麦克风自检」，先选最低档再点「试听人声」。试听使用已保存的本地音色，不会试听外接服务，失败时不会改播另一种声音。
+- **日常回答**　陆川合成异常时，本机原声接替当前分句。发生超时或缺少可执行文件时，这次回答的剩余分句继续用原声。下一轮再试陆川。打断取消的内容不会重播。
+- **切回原声**　选回原声后应用，新字段会从配置中移除。要回到不认识该字段的旧版，先做这一步。选择外接合成只切换服务，不会清除本地音色偏好。
+
 ## 麦克风自检
 
 从 **1.1.3** 起提供。自检不需要曲库、LLM、联网或可用的音箱。只测试已保存的麦克风，找不到设备时停止，不会切换到其他输入。
@@ -165,7 +174,7 @@ appcenter-cli start heybox
 | 识别 | 默认内置中文 Zipformer 14M。可选 [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) 示例 `http://127.0.0.1:8000/v1` 和 `Qwen/Qwen3-ASR-1.7B` | `POST /audio/transcriptions`，multipart 的 model 和 file，返回 JSON 的 text |
 | 对话 | [Ollama](https://docs.ollama.com/api/openai-compatibility) 示例 `http://127.0.0.1:11434/v1` 和 `qwen3:4b` | `POST /chat/completions`，非流式，返回 choices[0].message.content |
 | 可选助手 | 独立的 OpenClaw 语音网关，需专用凭据 | 先查 `GET /models`，再向指定助手发送 `POST /chat/completions` |
-| 合成 | 默认内置 AISHELL-3 VITS，中文 8 kHz。口语整理后最多朗读 160 字符。可选 [vLLM-Omni](https://docs.vllm.ai/projects/vllm-omni/en/stable/serving/speech_api/) 示例 `http://127.0.0.1:8091/v1`、`Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`、`vivian` | `POST /audio/speech`，model、voice、input 和 response_format=wav，返回 WAV 字节 |
+| 合成 | 默认内置 AISHELL-3 VITS，中文 8 kHz。可改用陆川 24 kHz。口语整理后最多朗读 160 字符。可选 [vLLM-Omni](https://docs.vllm.ai/projects/vllm-omni/en/stable/serving/speech_api/) 示例 `http://127.0.0.1:8091/v1`、`Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`、`vivian` | `POST /audio/speech`，model、voice、input 和 response_format=wav，返回 WAV 字节 |
 
 外部服务需自行部署，端口是示例。填写到服务基址，程序自动追加最后一列的路径。分开填写三组模型和可选 Bearer 密钥，支持只把问答交给云端。除上文指定的 sherpa-onnx 实时协议外，其他 WebSocket、专用 SDK 和仅返回音频链接的接口不能直接通用。禁止重定向、地址内账号、查询串和片段。外部模型单次套接字操作超时 60 秒，无自动切换到云端的行为。
 

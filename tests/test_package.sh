@@ -8,6 +8,14 @@ export TRIM_APPDEST="$work/app" TRIM_TEMP_LOGFILE="$work/err"
 mkdir "$TRIM_APPDEST" "$TRIM_PKGETC" "$TRIM_PKGTMP" "$TRIM_PKGVAR"
 cp -R app/heybox app/lifecycle.py app/notices "$TRIM_APPDEST/"
 test -x app/bin/heybox-music
+test -x app/bin/heybox-mili
+test -s app/models/mili/mili-tts-zh/mili-tts-zh-luchuan-q8_0.gguf
+test -s app/models/mili/mili-yomi-zh/mili-yomi-zh-q8_0.gguf
+test -s app/notices/mili/weights-NOTICE.txt
+python3 -c 'import zipfile; z=zipfile.ZipFile("app/notices/heybox-mili-source.zip"); assert z.testzip() is None and {"native/mili/Cargo.lock", "native/mili/src/main.rs", "scripts/build_voice.py", "rust/COPYRIGHT-library.html"} <= set(z.namelist())'
+mkdir -p "$TRIM_APPDEST/bin" "$TRIM_APPDEST/models"
+cp app/bin/heybox-mili "$TRIM_APPDEST/bin/"
+cp -R app/models/mili "$TRIM_APPDEST/models/"
 python3 -c 'import zipfile; z=zipfile.ZipFile("app/notices/heybox-music-source.zip"); assert z.testzip() is None and {"bridge/LICENSE", "bridge/go.mod", "bridge/cmd/heybox-music/main.go", "scripts/build_music.py"} <= set(z.namelist())'
 mkdir -p "$TRIM_APPDEST/vendor" "$TRIM_APPDEST/models/kws"
 cp -R app/vendor/pypinyin "$TRIM_APPDEST/vendor/"
@@ -52,13 +60,13 @@ request "$url/music-source" | cmp - app/notices/heybox-music-source.zip
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["music_mode"]=="builtin"'
 request "$url/state" | python3 -c 'import json,sys; assert json.load(sys.stdin)["running"] is False'
 request "$url/network" | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)'
-request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["autorun"] is False'
+request "$url/settings" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["mili_available"] and d["settings"]["local_voice"] == "vits" and not d["settings"]["autorun"]'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小飞", "小飞小飞"]'
-request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"dialog":"off","wake":["你好小星"],"asr_url":"http://gpu.local:8000/v1","chat_url":"http://192.168.1.20:11434/v1","tts_url":"http://localhost:8091/v1"}' >/dev/null
+request "$url/save" -H 'X-HeyBox: 1' -H 'Content-Type: application/json' -d '{"volume":25,"local_voice":"luchuan","dialog":"off","wake":["你好小星"],"asr_url":"http://gpu.local:8000/v1","chat_url":"http://192.168.1.20:11434/v1","tts_url":"http://localhost:8091/v1"}' >/dev/null
 ./cmd/main stop
 test ! -e "$TRIM_APPDEST/app.sock"
 ./cmd/main start
-request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["dialog"] == "off"
+request "$url/settings" | python3 -c 'import json,sys; cfg=json.load(sys.stdin)["settings"]; assert cfg["volume"] == 25 and cfg["local_voice"] == "luchuan" and cfg["dialog"] == "off"
 assert cfg["asr_url"] == "http://gpu.local:8000/v1" and cfg["chat_url"] == "http://192.168.1.20:11434/v1" and cfg["tts_url"] == "http://localhost:8091/v1"'
 request "$url/settings" | python3 -c 'import json,sys; assert json.load(sys.stdin)["settings"]["wake"] == ["你好小星"]'
 ./cmd/main stop

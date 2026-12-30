@@ -15,7 +15,7 @@ WORDS = list(PRESETS)
 DEFAULTS = {
     "weather_city": "",
     "mic": "", "speaker": "", "network": "", "wake": WORDS.copy(), "volume": 35, "autorun": False,
-    "local_asr": True, "local_tts": True,
+    "local_asr": True, "local_tts": True, "local_voice": "vits",
     "duplex": True, "aec": True, "wake_boost": False,
     "stream_asr": False, "stream_chat": False, "stream_tts": False,
     "asr_url": "http://127.0.0.1:8000/v1", "asr_model": "Qwen/Qwen3-ASR-1.7B", "asr_key": "",
@@ -51,6 +51,7 @@ def models(config):
                         network=config["network"])
     return Models(endpoint("asr"), endpoint("chat"), endpoint("tts"), config["voice"],
                   local_asr=config["local_asr"], local_tts=config["local_tts"],
+                  local_voice=config.get("local_voice", "vits"),
                   online_asr=online, stream_asr=config["stream_asr"], stream_chat=config["stream_chat"],
                   stream_tts=config["stream_tts"])
 
@@ -67,7 +68,9 @@ def external_music(config):
 
 
 def public(config):
+    from . import mili
     return {
+        "mili_available": mili.worker.available(),
         "settings": {k: v for k, v in config.items() if k not in SECRETS},
         "saved": [k for k in SECRETS if config[k]], "words": WORDS, "cities": list(weather.CITIES),
     }
@@ -102,6 +105,8 @@ def merge(old, changes):
     network.validate(cfg["network"])
     if not 1 <= cfg["volume"] <= 100 or not cfg["voice"].strip():
         raise ValueError("请检查音量及合成音色")
+    if cfg["local_voice"] not in ("vits", "luchuan"):
+        raise ValueError("请选择内置合成音色")
     if cfg["dialog"] not in ("model", "openclaw", "off"):
         raise ValueError("请选择对话方式")
     agent(cfg)
@@ -143,6 +148,8 @@ def save(config, *, candidate=False):
             # Retain compatibility with 1.0 whenever the choice can be inferred.
             if stored.get("music_mode") == ("external" if stored.get("music_username") else "builtin"):
                 stored.pop("music_mode", None)
+            if stored.get("local_voice") == "vits":
+                stored.pop("local_voice", None)
             # Default v1 choices need no new keys in 0.6 settings.
             for key in ("duplex", "aec", "stream_asr", "stream_chat", "stream_tts", "wake_boost"):
                 if stored.get(key) == DEFAULTS[key]:

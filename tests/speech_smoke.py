@@ -130,7 +130,8 @@ def test(folder):
             gateway.return_value.reply.assert_called_once_with("为什么天空是蓝色的")
             assert player.paused
         with wave.open(io.BytesIO(box.models.speak("你好，我是小飞。"))) as f:
-            assert f.getframerate() == 8000 and any(f.readframes(f.getnframes()))
+            expected = 24000 if box.models.local_voice == "luchuan" else 8000
+            assert f.getframerate() == expected and any(f.readframes(f.getnframes()))
     print("Local speech OK. Simulated chat, music provider and sound card.")
 
 

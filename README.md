@@ -3,9 +3,9 @@
 
 **把飞牛 NAS 变成支持全双工语音对话的中文智能音箱。** 接上麦克风和音箱，试试「小飞小飞现在几点了」。绑定飞牛音乐后，一口气说「你好小飞播放音乐」。回答还没说完，重新唤醒就能打断。
 
-[飞牛 fnOS 官网](https://fnnas.com/) · [1.1.6 更新与截图](docs/release-1.1.6.md) · [安装与配置](docs/setup.md) · [Windows 显卡接入](docs/windows.md) · [测试记录](docs/validation.md) · [TODO](#todo)
+[飞牛 fnOS 官网](https://fnnas.com/) · [1.2.0 更新与截图](docs/release-1.2.0.md) · [安装与配置](docs/setup.md) · [Windows 显卡接入](docs/windows.md) · [测试记录](docs/validation.md) · [TODO](#todo)
 
-> **[1.1.6 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)** 已于 2026 年 12 月 30 日提交飞牛审核。下文界面以这一版为准。日常使用推荐飞牛应用中心的 [1.1.5 正式版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)，操作见[正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/setup.md)。
+> **[1.2.0 预发布版](https://github.com/HeySound/HeyBox/releases/tag/v1.2.0)** 已提交飞牛审核，新增陆川中文音色、静音合成检查和空闲资源回收。下文界面以 1.2.0 为准。飞牛应用中心当前提供 [1.1.6 正式版](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)，见[正式版配置指南](https://github.com/HeySound/HeyBox/blob/v1.1.6/docs/setup.md)。
 
 <p align="center">
   <a href="#你好小飞"><img src="https://github.com/user-attachments/assets/2884a806-3ffe-4d54-b852-c25f5a155dff" width="640" alt="观看 HeyBox 短片《你好小飞》，基础模式播放飞牛音乐与 AI 对话，32 秒，中英双语"></a>
@@ -13,13 +13,13 @@
 
 ## 从飞牛应用中心安装
 
-**正式版 1.1.5** 已在飞牛应用中心上线。支持 Intel / AMD x86_64，要求 fnOS 1.1.3100 或以上及应用中心的 Python 3.12。
+**正式版 1.1.6** 已在飞牛应用中心上线。支持 Intel / AMD x86_64，要求 fnOS 1.1.3100 或以上及应用中心的 Python 3.12。
 
 1. 用管理员账号进入自己的飞牛桌面，打开「应用中心」，搜索 **HeyBox**，确认开发者为 **HeySound**，点击「安装」。外出时可使用 [FN Connect](https://fnos.net/) 连接自己的 NAS。
 2. 在「设备与连接」里选好麦克风和音频输出，调低启动音量，应用更改。首次安装默认关麦。
 3. 开启麦克风，看到「等待唤醒」就可以说话。内置识别支持唤醒词和指令连说，外接识别请等提示音结束再说。
 
-![HeyBox 桌面面板，使用示例设备](docs/1.1.6/panel.png)
+![HeyBox 桌面面板，使用示例设备](docs/1.2.0/panel.png)
 
 ## 选择模式
 
@@ -46,7 +46,15 @@ https://github.com/user-attachments/assets/9072c8c6-94f6-4835-b96e-72ce928965f4
 
 **点歌可以少装一个服务。** 新装默认使用[内置音桥](bridge/README.md)，在「飞牛音乐」绑定同一台 NAS 上的曲库，无需另开管理端口。升级会保留已配置的独立音桥。「曲库检查」可以[静音检查搜索与解码](docs/setup.md#飞牛音乐绑定与检查)，并查看每一步的耗时。要听声音，请另选「音箱试听」。
 
-> **1.1.6 验证范围**　飞牛测试机从 1.1.5 原位升级。两轮独立音桥检查均命中曲名并静音解码 3 秒，两组局域网问答都正确回答了追问。连说和打断使用合成语音验证，弱声和部分短指令仍会漏听或误识别。真人连说、音箱出声、与 HeyPlay 共用设备和内置音桥真实绑定仍需实测。[查看分版本记录](docs/validation.md)
+## 选择本地音色
+
+在「识别与合成」选择 **原声 · VITS** 或 **陆川 · mili-tts**。两种中文音色都在 NAS 本机运行，无需下载或填写密钥。新装和升级默认沿用原声。
+
+1. 关麦后点「静音检查所选音色」，验证固定短句能否合成。不会保存更改或播放声音。
+2. 点「应用更改」后，可以在「麦克风自检」低音量试听已保存的音色。想要恢复原声，选回原声再应用即可。
+3. 全双工使用陆川时请保持 WebRTC 回声消除开启。回声消除不可用时，日常播报会改用原声并保留偏好。外接语音服务有独立的音色设置。
+
+> **性能与限制**　同一台四核飞牛 NAS 上的独立静音对比中，陆川的热机首段合成中位耗时为 116 ms，原声为 223 ms。该指标只计算语音合成。实际响应还受拾音、识别、模型和音箱影响。[对照条件与待验收项目](docs/validation.md)
 
 ## 从麦克风到音箱
 
@@ -73,10 +81,10 @@ flowchart TD
 | --- | --- | --- |
 | 语音识别 ASR | [Zipformer](docs/stream-local.md) 边听边解码 | [sherpa-onnx WebSocket](docs/online-asr.md) 边录边传，或 HTTP 整句上传后返回 JSON / SSE |
 | 对话 | 本地意图优先 | [流式回答](docs/stream-remote.md)按 SSE 接收文字，旧服务可保留 JSON。可另选[受限的 OpenClaw](docs/agents.md) |
-| 语音合成 TTS | VITS 每次生成一个短句，上一句播放时准备下一句 | [外接 TTS](docs/stream-remote.md) 可按块播放 24 kHz 单声道 PCM16，或使用 WAV |
+| 语音合成 TTS | 原声 8 kHz 或陆川 24 kHz，每次生成一个短句，上一句播放时准备下一句 | [外接 TTS](docs/stream-remote.md) 可按块播放 24 kHz 单声道 PCM16，或使用 WAV |
 | 回声消除 AEC | [WebRTC 音频处理](https://github.com/strands-labs/pywebrtc-audio) 使用 HeyBox 的播放信号作为参考 | 自带硬件 AEC 的会议音箱可对比关闭软件 AEC 后的效果 |
 
-全双工和软件回声消除默认开启。HTTP 流式选项默认关闭，可按服务能力逐项开启。内置 VITS 仍需先合成一小段，外接 PCM 服务可在整句生成完之前出声。
+全双工和软件回声消除默认开启。HTTP 流式选项默认关闭，可按服务能力逐项开启。两种内置音色都要先合成一小段，外接 PCM 服务可在整句生成完之前出声。
 
 ## 界面
 
@@ -89,9 +97,9 @@ flowchart TD
 
 | 连说与唤醒记录 | 飞牛音乐 | AI 问答 |
 | --- | --- | --- |
-| ![观察指令处理结果](docs/1.1.6/panel-guide.png) | ![连接和曲库检查](docs/1.1.6/panel-music.png) | ![AI 模式与语音打断](docs/1.1.6/panel-ai.png) |
+| ![观察指令处理结果](docs/1.2.0/panel-guide.png) | ![连接和曲库检查](docs/1.2.0/panel-music.png) | ![AI 模式与语音打断](docs/1.2.0/panel-ai.png) |
 
-[查看手机播放、麦克风自检和其他面板截图](docs/release-1.1.6.md#应用截图)。图片使用模拟设备和示例数据。
+[查看手机播放、麦克风自检和其他面板截图](docs/release-1.2.0.md#应用截图)。图片使用模拟设备和示例数据。
 
 ## 需要准备什么
 
@@ -152,9 +160,9 @@ flowchart TD
 
 ## 开发与构建
 
-预先备好模型和 Linux 依赖的工程可直接用 fnpack 打包。选择 [1.1.6 预发布工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)和[打包指南](docs/local-build.md)，或 [1.1.5 正式版工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.5)和[正式版指南](https://github.com/HeySound/HeyBox/blob/v1.1.5/docs/local-build.md)。从源码构建请使用下方命令。
+[1.2.0 预发布工程](https://github.com/HeySound/HeyBox/releases/tag/v1.2.0)附带语音模型和 Linux 依赖，使用 fnpack 即可[本机打包](docs/local-build.md)。也可获取 [1.1.6 正式版工程](https://github.com/HeySound/HeyBox/releases/tag/v1.1.6)和[对应版本指南](https://github.com/HeySound/HeyBox/blob/v1.1.6/docs/local-build.md)。
 
-准备 Python 3.12、Go 1.23+、uv 和 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) 后运行以下命令。权重在构建时下载并核对 SHA-256，不进入 Git。
+从源码构建需准备 Python 3.12、Go 1.23+、[Rust 与 musl 编译目标](docs/dependencies.md#本地中文合成程序)、uv 和 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) 后运行以下命令。权重在构建时下载并核对 SHA-256，不进入 Git。
 
 ```sh
 uv venv --python 3.12
@@ -163,10 +171,11 @@ uv pip install -r requirements.txt
 ./scripts/build.sh
 ```
 
-输出为 `dist/heybox-<版本>-x86-dev.fpk`。该未签名包仅限本地验证。发布工程已包含三套模型和 Linux 依赖，可直接使用 fnpack。参阅[第三方许可和对应源码](docs/dependencies.md)、[开源项目调研](docs/research.md)与[硬件验收清单](docs/setup.md#实机验收清单)。
+输出为 `dist/heybox-<版本>-x86-dev.fpk`。该未签名包仅限本地验证。发布工程已包含唤醒、识别、两种音色和 Linux 依赖，可直接使用 fnpack。参阅[第三方许可和对应源码](docs/dependencies.md)、[开源项目调研](docs/research.md)与[硬件验收清单](docs/setup.md#实机验收清单)。
 
 ## TODO
 
+- [x] 本机可选 [mili-tts](https://github.com/kevinzhow/mili-tts) 陆川音色，支持静音检查、切回原声和合成资源回收。
 - [x] 内置专用轻量音桥，按需启动，保留独立 OpenSubsonic 接入。
 - [x] 双唤醒词与中文自定义词。基础指令在 NAS 上运行，问答支持本机、局域网和云端。
 - [x] DuplexTurn 在播报期间监听唤醒词，打断时停止播放并丢弃旧轮次的迟到音频。
@@ -178,7 +187,7 @@ uv pip install -r requirements.txt
 - [ ] 继续缩短按名点播的等待时间。验证更多口音、语速以及儿化和短句的连说效果。
 - [ ] **现场验证**　检查真人唤醒、识别、AI 追问、实际播报和中途打断。记录首声延迟、误唤醒、漏唤醒及分体声卡的回声。
 - [ ] 在真实飞牛曲库上验收内置音桥绑定、语音点歌、音量、连续播放和断线恢复。飞牛开放可用的官方曲库 API 后再评估切换。
-- [ ] 改进内置中文音色与合成质量，评估可增量接收文本并连续输出音频的本地 TTS。
+- [ ] 继续改善中英混读、数字和人名读音，评估可增量接收文本并连续输出音频的本地 TTS。
 - [ ] 改善双讲与远场拾音、播放参考对齐和免唤醒自然插话。保留唤醒词模式和明确的关麦方式。
 - [ ] 评估 [AmphionLive](https://github.com/AmphionTeam/AmphionLive) 等统一语音模型在小显存设备上的延迟、中文能力和工具调用权限。
 - [ ] 验证更多 USB 声卡、ARM 设备、飞牛手机端与升级回退。

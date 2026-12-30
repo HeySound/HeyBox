@@ -78,6 +78,99 @@ class EchoTests(unittest.TestCase):
         ec.render(pcm)
         self.assertFalse(ec._buf)
 
+    def test_dry_prompt_keeps_wake_onset_only_for_a_bounded_window(self):
+        ec = EchoCanceller()
+        ec._processor = Mock()
+        ec._processor.process.return_value = np.zeros(320, dtype="<i2")
+        ref = np.full(1920, 500, "<i2").tobytes()
+        near = np.full(320, 2000, "<i2").tobytes()
+
+        def step(frame):
+            ec.render(ref)
+            return ec.process(frame)
+
+        for _ in range(20):
+            step(bytes(640))
+        self.assertEqual(step(near), bytes(640))  # music or a command
+        ec.monitor_wake(True)
+        for _ in range(20):
+            step(bytes(640))
+        for _ in range(95):
+            self.assertEqual(step(near), near)
+        self.assertEqual(step(near), bytes(640))
+        self.assertEqual(ec._processor.process.call_count, 137)
+
+    def test_echo_noisy_input_and_end_of_prompt_keep_web_rtc_active(self):
+        ec = EchoCanceller()
+        ec._processor = Mock()
+        ec._processor.process.return_value = np.zeros(320, dtype="<i2")
+        ref = np.full(1920, 500, "<i2").tobytes()
+
+        def step(level):
+            ec.render(ref)
+            return ec.process(np.full(320, level, "<i2").tobytes())
+
+        ec.monitor_wake(True)
+        for _ in range(12):
+            step(0)  # delayed echo
+        for _ in range(20):
+            self.assertEqual(step(120), bytes(640))
+        self.assertEqual(step(2000), bytes(640))
+        for _ in range(20):
+            step(0)
+        self.assertNotEqual(step(2000), bytes(640))
+        ec.monitor_wake(False)
+        self.assertEqual(step(2000), bytes(640))
+        ec.monitor_wake(True)
+        for _ in range(20):
+            step(0)
+        ec.flush()
+        self.assertEqual(step(2000), bytes(640))
+        self.assertTrue(ec.active)
+
+    def test_only_a_confirmed_dry_wake_can_bridge_a_joined_command(self):
+        ref = np.full(1920, 900, "<i2").tobytes()
+        near = np.full(320, 800, "<i2").tobytes()
+        empty = bytes(640)
+
+        def interrupt(*, held=1, matched=True):
+            ec = EchoCanceller()
+            ec._processor = Mock()
+            ec._processor.process.return_value = np.zeros(320, "<i2")
+            ec.monitor_wake(True)
+            for _ in range(20):
+                ec.render(ref)
+                ec.process(empty)
+            for _ in range(held):
+                ec.render(ref)
+                self.assertEqual(ec.process(near), near)
+            ec.monitor_wake(False, interrupted=matched)
+            return ec
+
+        for spent, remaining in [(1, 32), (85, 10), (95, 0)]:
+            with self.subTest(spent=spent):
+                ec = interrupt(held=spent)
+                for _ in range(remaining):
+                    self.assertEqual(ec.process(near), near)
+                self.assertEqual(ec.process(near), empty)
+                self.assertEqual(ec._processor.process.call_count, 20 + spent + remaining + 1)
+        self.assertEqual(interrupt(matched=False).process(near), empty)
+        self.assertEqual(interrupt(held=0).process(near), empty)
+        for end in ("new cue", "quiet", "flush", "new prompt"):
+            with self.subTest(end=end):
+                ec = interrupt()
+                if end == "new cue":
+                    ec.render(ref)
+                elif end == "quiet":
+                    for _ in range(3):
+                        ec.process(empty)
+                elif end == "flush":
+                    ec.flush()
+                else:
+                    ec.monitor_wake(True)
+                self.assertEqual(ec.process(near), empty)
+                self.assertEqual(ec.process(near), empty)
+
     def test_delayed_echo_is_attenuated(self):
         try:
             import pywebrtc_audio

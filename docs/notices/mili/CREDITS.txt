@@ -1,0 +1,27 @@
+HeyBox local Mandarin synthesis uses unmodified mili-tts and chibi crates with the HeyBox adapter.
+https://github.com/kevinzhow/mili-tts/tree/03ea40c0c4fb2c9403ba76f497219a663e96d35f
+https://huggingface.co/kevinzhow/mili-tts/tree/5e3e9c79d4d21f04d1265e3c804919a327c05246
+https://github.com/kevinzhow/chibi_tts_flutter/tree/114bf3142e45d5c21ad97385ec8c7d8a7a0c151d
+adler2 2.0.1 0BSD OR MIT OR Apache-2.0
+bytecount 0.6.9 Apache-2.0/MIT
+chibi-core 0.1.0 see source notices
+chibi-tts 0.1.0 see source notices
+heybox-mili 0.1.0 see source notices
+itoa 1.0.19 MIT OR Apache-2.0
+jieba-macros 0.12.1 MIT
+jieba-rs 0.12.1 MIT
+memchr 2.8.4 Unlicense OR MIT
+miniz_oxide 0.9.1 MIT OR Zlib OR Apache-2.0
+proc-macro2 1.0.113 MIT OR Apache-2.0
+quote 1.0.47 MIT OR Apache-2.0
+rustc-hash 2.1.5 Apache-2.0 OR MIT
+serde 1.0.230 MIT OR Apache-2.0
+serde_core 1.0.230 MIT OR Apache-2.0
+serde_derive 1.0.230 MIT OR Apache-2.0
+serde_json 1.0.157 MIT OR Apache-2.0
+syn 3.0.12 MIT OR Apache-2.0
+tinyvec 1.13.3 Zlib OR Apache-2.0 OR MIT
+unicode-ident 1.0.27 (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-normalization 0.1.26 (MIT OR Apache-2.0) AND Unicode-3.0
+zh_frontend 0.1.0 Apache-2.0
+zmij 1.0.23 MIT

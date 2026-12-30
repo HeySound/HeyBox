@@ -2,14 +2,14 @@
 
 日常使用请在飞牛 NAS 的「应用中心」搜索 HeyBox（开发者 HeySound），安装后直接打开。下文供需要自行构建和调试的开发者使用。
 
-适用于 **Intel / AMD x86_64 飞牛 NAS**。从[发行页](https://github.com/HeySound/HeyBox/releases)下载同一版本的 `HeyBox-<版本>-x86_64-fnpack-project.tar.gz` 和 `SHA256SUMS`。工程含面板、语音服务、三套 CPU 语音模型和 Linux x86_64 依赖。无需另下其他附件。GitHub 自动生成的 Source code 压缩包仅含源码。
+适用于 **Intel / AMD x86_64 飞牛 NAS**。从[发行页](https://github.com/HeySound/HeyBox/releases)下载同一版本的 `HeyBox-<版本>-x86_64-fnpack-project.tar.gz` 和 `SHA256SUMS`。工程含面板、语音服务、唤醒与识别模型、原声和陆川音色和 Linux x86_64 依赖。无需另下其他附件。GitHub 自动生成的 Source code 压缩包仅含源码。
 
 ## 1. 解压与校验
 
-在 macOS 或 Linux 的下载目录执行。下例使用 1.1.6 工程，其他版本请按下载的文件名修改第一行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
+在 macOS 或 Linux 的下载目录执行。下例使用 1.2.0 工程，其他版本请按下载的文件名修改第一行。请解压到新目录，避免和旧版设置或构建产物混在一起。Linux 若没有 `shasum`，可将两处 `shasum -a 256` 改为 `sha256sum`。
 
 ```sh
-project=HeyBox-1.1.6-x86_64-fnpack-project
+project=HeyBox-1.2.0-x86_64-fnpack-project
 grep -F "  $project.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 tar -xzf "$project.tar.gz" &&
 cd "$project" &&

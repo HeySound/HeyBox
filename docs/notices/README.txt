@@ -6,6 +6,10 @@ DEPENDENCIES.md、vendor 中的许可证及元数据、heybox 中的改编代码
 models 中的模型说明。各组件由原作者按各自条款提供。下列路径相对 app/。
 pywebrtc-audio 0.2.0 的音频处理依赖另见 pywebrtc-components.txt。
 
+本地音色陆川使用 mili-tts 和 chibi 的 Rust 组件。许可证、词典声明、
+推理库、模型与 musl 的上游通知见 notices/mili/。适配器及 Rust 标准库
+声明见 notices/heybox-mili-source.zip。
+
 一、原生库及对应源码
 
 HeyBox 使用以下动态库。获取本版安装包时，可在相同发布位置取得下列三个

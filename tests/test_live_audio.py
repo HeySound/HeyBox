@@ -165,6 +165,69 @@ class LiveAudioTest(unittest.TestCase):
             self.assertEqual((session.assistant, session.player.song, session.recorder), old)
             self.open.assert_called_once()
 
+    def test_local_voice_handoff_keeps_history_and_releases_old_worker(self):
+        self.config["duplex"] = False
+        session = self.session()
+        prior = session.assistant, session.player.song, session.recorder, session.wake
+        with patch("heybox.mili.worker.close") as close, patch("heybox.local.release_vits") as release:
+            for voice in ("luchuan", "vits"):
+                self.load.return_value = dict(session.config, local_voice=voice)
+                self.assertTrue(session.reload())
+                self.assertEqual(session.assistant.models.local_voice, voice)
+                self.assertEqual((session.assistant, session.player.song, session.recorder, session.wake), prior)
+                session.assistant.models.reset.assert_not_called()
+                session._choose_voice()
+            release.assert_called_once_with()
+            close.assert_called_once_with()
+        self.open.assert_called_once()
+
+    def test_duplex_without_echo_keeps_preference_but_uses_original_until_ready(self):
+        self.config.update(local_voice="luchuan", duplex=True, aec=False)
+        session = self.session()
+        self.assertEqual(session.assistant.models.local_voice, "vits")
+        self.assertEqual(session.config["local_voice"], "luchuan")
+        with patch("heybox.echo.EchoCanceller") as echo, patch("heybox.mili.worker.close") as close:
+            echo.return_value.active = False
+            self.load.return_value = dict(session.config, aec=True)
+            self.assertTrue(session.reload())
+            self.assertEqual(session.assistant.models.local_voice, "vits")
+            self.load.return_value = dict(session.config, aec=False)
+            self.assertTrue(session.reload())
+            echo.return_value.active = True
+            self.load.return_value = dict(session.config, aec=True)
+            self.assertTrue(session.reload())
+            self.assertEqual(session.assistant.models.local_voice, "luchuan")
+            session.echo.active = False
+            with patch.object(assistant, "DuplexTurn"):
+                session.converse()
+            self.assertEqual(session.assistant.models.local_voice, "vits")
+            self.assertEqual(session.config["local_voice"], "luchuan")
+            close.assert_called_once_with()
+        self.open.assert_called_once()
+
+    def test_external_switch_releases_models_only_after_success(self):
+        session = self.session()
+        with patch("heybox.local.release_vits") as release, patch("heybox.local.recognizer") as asr:
+            self.load.return_value = dict(session.config, local_tts=False, local_asr=False, speaker="denied")
+            self.assertFalse(session.reload())
+            release.assert_not_called()
+            asr.cache_clear.assert_not_called()
+            self.load.return_value = dict(session.config, local_tts=False, local_asr=False)
+            self.assertTrue(session.reload())
+            release.assert_called_once_with()
+            asr.cache_clear.assert_called_once_with()
+
+    def test_failed_switch_does_not_leave_an_unused_recognizer_loaded(self):
+        self.config["local_asr"] = False
+        session = self.session()
+        previous = session.assistant
+        self.load.return_value = dict(session.config, local_asr=True, speaker="denied")
+        with patch("heybox.local.recognizer") as asr:
+            self.assertFalse(session.reload())
+            self.assertIs(session.assistant, previous)
+            self.assertFalse(session.config["local_asr"])
+            asr.cache_clear.assert_called_once_with()
+
     def test_provider_change_discards_local_history_and_prepares_recognition(self):
         session = self.session()
         session.assistant.models.prepare_asr.assert_called_once_with()

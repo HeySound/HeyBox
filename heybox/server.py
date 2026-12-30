@@ -156,8 +156,10 @@ class Worker:
                     raise PanelError("请先选择试听音箱")
                 if voice:
                     cmd.append("--voice")
-                    data = json.dumps({"speaker": speaker, "volume": cfg["volume"],
-                                       "limit": payload["volume"]}).encode()
+                    preview = {"speaker": speaker, "volume": cfg["volume"], "limit": payload["volume"]}
+                    if cfg.get("local_voice") == "luchuan":
+                        preview["local_voice"] = "luchuan"
+                    data = json.dumps(preview).encode()
                 else:
                     cmd.append("--tone" if tone else "--preview")
                     data = speaker.encode()
@@ -192,6 +194,32 @@ class Worker:
             if tone:
                 raise PanelError("提示音测试未完成，请检查音箱连接、占用和播放权限")
             raise PanelError("曲库检查未完成，请检查音乐服务和解码环境")
+
+    def check_voice(self, payload):
+        """Probe a selected built-in voice without saving it or starting a microphone."""
+        with self._reserve_edit():
+            if (not isinstance(payload, dict) or payload.keys() != {"revision", "local_voice"}
+                    or payload["revision"] != self.revision or payload["local_voice"] not in ("vits", "luchuan")):
+                raise PanelError("请刷新面板并重新选择内置音色")
+            if self.status()["running"]:
+                raise PanelError("请先关闭麦克风并结束自检，再检查合成")
+            voice = payload["local_voice"]
+            try:
+                child = subprocess.run([sys.executable, "-m", "heybox.music_check", "--synthesis"],
+                                       input=voice.encode("ascii"), stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, timeout=20)
+                result = json.loads(child.stdout) if not child.returncode else None
+                if (isinstance(result, dict) and result.keys() == {"voice", "rate", "duration_ms", "elapsed_ms"}
+                        and result["voice"] == voice
+                        and all(type(result[k]) is int for k in ("rate", "duration_ms", "elapsed_ms"))
+                        and result["rate"] == (24000 if voice == "luchuan" else 8000)
+                        and 500 <= result["duration_ms"] <= 10000 and 0 <= result["elapsed_ms"] <= 20000):
+                    return result
+            except subprocess.TimeoutExpired:
+                raise PanelError("静音检查超时，请稍后重试") from None
+            except (OSError, ValueError, TypeError, RecursionError):
+                pass
+            raise PanelError("本地合成检查失败，请检查应用包或换用另一种音色")
 
     def test_chat(self, payload):
         """Use a fresh client for two fixed prompts. Do not disturb the audio worker."""
@@ -636,6 +664,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return worker.sound_info(payload)
         if route == "/speaker-check":
             return worker.music_action("voice", payload)
+        if route == "/voice-check":
+            return worker.check_voice(payload)
         if route == "/mic-check":
             return worker.test_microphone(payload)
         if route == "/mic-cancel":

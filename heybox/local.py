@@ -1,9 +1,10 @@
 """Chinese CPU inference. Load each model once, inside the audio worker."""
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from functools import lru_cache
 import io
 from pathlib import Path
 from threading import Event, Lock
+from time import monotonic
 import wave
 
 import numpy as np
@@ -13,6 +14,7 @@ from .audio import RATE, wav
 from .models import ModelError
 
 _tts_lock = Lock()
+_vits_used = 0.0
 
 
 def files(kind, names):
@@ -97,12 +99,50 @@ def synthesizer():
     return sherpa.OfflineTts(sherpa.OfflineTtsConfig(model=cfg, rule_fsts=",".join(rules)))
 
 
-def speak(text):
+def release_vits():
+    # The fallback can recreate the model on demand. Do not evict a model
+    # while a native generation still owns it.
+    with _tts_lock:
+        synthesizer.cache_clear()
+
+
+def release_idle(voice):
+    """Called between turns. Keep KWS and the active recognizer ready for joined commands."""
+    from .mili import worker
+    now = monotonic()
+    worker.release_idle(now)
+    # A rarely used backup need not remain resident alongside the primary voice.
+    if synthesizer.cache_info().currsize and _tts_lock.acquire(blocking=False):
+        try:
+            if now - _vits_used >= (300 if voice == "vits" else 30):
+                synthesizer.cache_clear()
+        finally:
+            _tts_lock.release()
+
+
+def _render(text, cancel, voice):
+    if voice == "luchuan":
+        from . import mili
+        try:
+            return mili.synthesize(text, cancel), voice
+        except mili.Unavailable as failure:
+            if cancel and cancel.is_set():
+                return b"", voice
+            # A failed clause must never replay previous audio. A hung worker
+            # should cost at most one timeout per turn, even for a long answer.
+            mili.worker.fallbacks += 1
+            if failure.use_backup:
+                voice = "vits"
+    return _generate(text, cancel), voice
+
+
+def speak(text, *, voice="vits"):
     # Bound memory for untrusted, unusually long model replies.
-    return _generate(text[:300])
+    return _render(text[:300], None, voice)[0]
 
 
 def _generate(text: str, cancel: Event | None = None) -> bytes:
+    global _vits_used
     # A cancelled turn and its replacement can briefly share one native VITS engine.
     with _tts_lock:
         if cancel and cancel.is_set():
@@ -111,11 +151,13 @@ def _generate(text: str, cancel: Event | None = None) -> bytes:
         if cancel and cancel.is_set():
             return b""
         sound = engine.generate(text, sid=21)
+        _vits_used = monotonic()
     if cancel and cancel.is_set():
         return b""
-    if not len(sound.samples):
+    samples = sound.samples
+    if not len(samples):
         raise ModelError("本地合成没有生成音频")
-    pcm = (np.clip(sound.samples, -1, 1) * 32767).astype("<i2")
+    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
     return wav(pcm.tobytes(), sound.sample_rate)
 
 
@@ -143,12 +185,13 @@ def _phrases(text: str | Iterable[str], cancel: Event) -> Iterator[str]:
         yield pending.strip()
 
 
-def speak_stream(text: str | Iterable[str], *, cancel: Event) -> Iterator[bytes]:
-    """Yield separately decodable WAVs. VITS generates one bounded phrase at a time."""
+def speak_stream(text: str | Iterable[str], *, cancel: Event, voice="vits") -> Generator[bytes, None, str | None]:
+    """Yield separately decodable WAVs. The local engine generates one bounded phrase at a time."""
     if cancel.is_set():
         return
     for phrase in _phrases(text, cancel):
-        audio = _generate(phrase, cancel)
+        audio, voice = _render(phrase, cancel, voice)
         if cancel.is_set():
             return
         yield audio
+    return voice

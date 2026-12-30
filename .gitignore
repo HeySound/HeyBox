@@ -19,3 +19,8 @@ config.json
 *.pid
 vendor/
 models/
+
+# Local builds of the speech worker and models
+/bin/heybox-mili
+/native/mili/target/
+*.gguf

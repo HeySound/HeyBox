@@ -1,10 +1,12 @@
 """Non-persistent library diagnostic. The only optional device is the selected output."""
 from contextlib import closing
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import wave
 from time import monotonic, perf_counter_ns, sleep
 
 import numpy as np
@@ -140,22 +142,53 @@ def _chimes():
     return np.repeat(samples, 2).tobytes()
 
 
-def _voice_sample():
-    """Fixed local speech, preceded by a soft chime for outputs slow to unmute."""
+def _fixed_speech(voice):
+    """No submitted text, provider credentials or implicit voice fallback."""
+    text = "你好，我是小飞。现在测试音箱。"
+    if voice == "luchuan":
+        from . import mili
+        try:
+            return mili.synthesize(text)
+        except mili.Unavailable:
+            raise MusicError("陆川合成失败，本次未播放。日常回答可自动改用原声。") from None
+    if voice != "vits":
+        raise MusicError("请先选择内置音色")
     from . import local
+    return local.speak(text)
+
+
+def check_synthesis(voice):
+    """Run in a fresh process. Never open an audio device or read saved settings."""
+    start = perf_counter_ns()
+    sample = _fixed_speech(voice)
+    elapsed = (perf_counter_ns() - start) // 1_000_000
+    with wave.open(io.BytesIO(sample), "rb") as stream:
+        rate = stream.getframerate()
+        frames = stream.getnframes()
+        if (stream.getnchannels() != 1 or stream.getsampwidth() != 2 or
+                rate != (24000 if voice == "luchuan" else 8000) or not rate // 2 <= frames <= 10 * rate):
+            raise MusicError("合成结果格式异常")
+        pcm = stream.readframes(frames)
+    if len(pcm) != 2 * frames or np.max(np.abs(np.frombuffer(pcm, "<i2").astype(np.int32))) < 64:
+        raise MusicError("本地合成音量过低")
+    return dict(voice=voice, rate=rate, duration_ms=frames * 1000 // rate, elapsed_ms=elapsed)
+
+
+def _voice_sample(voice="vits"):
+    """Fixed local speech, preceded by a soft chime for outputs slow to unmute."""
     rate = audio.OUTPUT_RATE
     lead = _chimes()[:4 * rate * 3 // 4]
     # Attenuate the first chime and keep a short pause before speech.
     lead = (np.frombuffer(lead, "<i2") // 3).astype("<i2").tobytes()
-    pcm = _clip(local.speak("你好，我是小飞。现在测试音箱。"), 4)
-    voice = np.frombuffer(pcm[:4 * rate * 15 // 4], "<i2").astype(np.float32)
-    peak = np.abs(voice).max(initial=0)
+    pcm = _clip(_fixed_speech(voice), 4)
+    samples = np.frombuffer(pcm[:4 * rate * 15 // 4], "<i2").astype(np.float32)
+    peak = np.abs(samples).max(initial=0)
     if peak < 64:
         raise MusicError("本地合成音量过低，未播放")
-    voice *= 26000 / peak
-    n = min(rate // 50, len(voice) // 2)
-    voice[-2 * n:] *= np.repeat(np.linspace(1, 0, n), 2)
-    return lead + voice.astype("<i2").tobytes()
+    samples *= 26000 / peak
+    n = min(rate // 50, len(samples) // 2)
+    samples[-2 * n:] *= np.repeat(np.linspace(1, 0, n), 2)
+    return lead + samples.astype("<i2").tobytes()
 
 
 def tone(config, *, voice_limit=None):
@@ -173,7 +206,7 @@ def tone(config, *, voice_limit=None):
         if voice_limit is not None:
             if type(voice_limit) is not int or voice_limit not in (15, 30, 50):
                 raise MusicError("试听音量无效")
-            pcm, limit = _voice_sample(), voice_limit
+            pcm, limit = _voice_sample(config.get("local_voice", "vits")), voice_limit
         else:
             pcm, limit = _chimes(), 15
         complete = _play(output, pcm, min(config["volume"], limit), report, pcm_dir)
@@ -227,7 +260,9 @@ def check(config, play=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--voice"]:
+        if sys.argv[1:] == ["--synthesis"]:
+            report = check_synthesis(sys.stdin.buffer.read(16).decode("ascii"))
+        elif sys.argv[1:] == ["--voice"]:
             cfg = json.loads(sys.stdin.buffer.read(8192))
             report = tone(cfg, voice_limit=cfg["limit"])
         else:

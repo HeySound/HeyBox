@@ -62,6 +62,8 @@ async function capture(browser, directory, device) {
     await shot("wake");
     await click("#wakeSheet .discard.dismiss");
     await click('[data-sheet="voiceSheet"]');
+    await el('[name="local_voice"]').selectOption("luchuan");
+    await wait("#voiceFallback","陆川在本机合成");
     await shot("voice");
     await click("#voiceSheet .discard.dismiss");
     await state("woken","等待唤醒");

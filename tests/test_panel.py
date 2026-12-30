@@ -75,7 +75,7 @@ class PanelTest(unittest.TestCase):
 
     def test_sound_diagnostics_require_current_admin_saved_settings_and_explicit_post(self):
         args = {"revision":self.worker.revision}
-        for route in ("/mic-check", "/sound-info", "/mic-cancel", "/speaker-check"):
+        for route in ("/mic-check", "/sound-info", "/mic-cancel", "/speaker-check", "/voice-check"):
             self.request(route, 404)
             self.request(route, 403, args, auth=())
             self.request(route, 403, args, headers=(JSON, MARKER, ("Sec-Fetch-Site", "cross-site")))
@@ -221,6 +221,55 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(settings.path().read_bytes(), before)
         self.music.assert_not_called()
         self.spawn.assert_not_called()
+
+    def test_silent_voice_check_uses_only_selected_id_and_strict_report(self):
+        args = {"revision":self.worker.revision, "local_voice":"luchuan"}
+        for extra in ({"text":"custom"}, {"local_voice":"../other"}, {"revision":"stale"}, {"play":True}):
+            self.request("/voice-check", 400, {**args, **extra})
+        with patch.object(self.worker, "status", return_value={"running": True}):
+            self.request("/voice-check", 400, args)
+        self.devices.assert_not_called()
+        sample = dict(voice="luchuan", rate=24000, duration_ms=2800, elapsed_ms=490)
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(sample).encode()
+        self.assertEqual(self.request("/voice-check", payload=args), sample)
+        self.assertEqual(self.devices.call_args.args[0][1:], ["-m", "heybox.music_check", "--synthesis"])
+        self.assertEqual(self.devices.call_args.kwargs["input"], b"luchuan")
+        for bad in ({"voice":"vits"}, {"rate":8000}, {"duration_ms":0}, {"elapsed_ms":True}, {"extra":"private"}):
+            self.devices.return_value.stdout = json.dumps({**sample, **bad}).encode()
+            self.request("/voice-check", 400, args)
+        self.devices.side_effect = subprocess.TimeoutExpired("private-marker", 20)
+        self.assertIn("超时", self.request("/voice-check", 400, args)["error"])
+        self.assertFalse(settings.path().exists())
+        self.spawn.assert_not_called()
+
+    def test_local_voice_is_saved_separately_from_the_remote_voice_then_rolls_back(self):
+        with patch("heybox.mili.worker.available", return_value=True):
+            result = self.request("/settings")
+            self.assertTrue(result["mili_available"])
+            self.request("/save", 400, {"local_voice": "../../untrusted"})
+            self.request("/save", payload={"local_voice": "luchuan", "voice": "remote-default"})
+            self.assertEqual(settings.load()["local_voice"], "luchuan")
+            self.request("/save", payload={"local_tts": False})
+            saved = self.request("/settings")["settings"]
+            self.assertEqual((saved["local_voice"], saved["voice"]), ("luchuan", "remote-default"))
+            self.request("/save", payload={"local_tts": True, "local_voice": "vits"})
+            self.assertNotIn("local_voice", json.loads(settings.path().read_text()))
+            self.assertEqual(settings.load()["local_voice"], "vits")
+        self.spawn.assert_not_called()
+
+    def test_saved_local_preview_never_accepts_text_or_forwards_credentials(self):
+        settings.save(dict(settings.DEFAULTS, local_voice="luchuan", speaker="USB", music_username="fixture", **CREDS))
+        request = dict(revision=self.worker.revision, volume=15)
+        self.request("/speaker-check", 400, {**request, "local_voice": "vits"})
+        self.devices.assert_not_called()
+        self.devices.return_value.returncode = 0
+        self.devices.return_value.stdout = json.dumps(dict(
+            played=True, peak=2500, frames=90000, pcm_active=True, hw_moved=True,
+            mixer_mute=False, mixer_percent=30)).encode()
+        self.request("/speaker-check", payload=request)
+        self.assertEqual(json.loads(self.devices.call_args.kwargs["input"]),
+                         dict(speaker="USB", volume=35, limit=15, local_voice="luchuan"))
 
     def test_wake_boost_is_opt_in_and_default_is_omitted_for_rollback(self):
         self.assertFalse(self.request("/settings")["settings"]["wake_boost"])

@@ -30,10 +30,11 @@ class ProjectTest(unittest.TestCase):
             row = f"{sha256(b'demo').hexdigest()}  {name}\n"
             pins[key] = sha256(row.encode()).hexdigest()
         self.enterContext(patch.object(project, "PINS", pins))
-        helpers = {"app/bin/heybox-music", "app/notices/heybox-music-source.zip"}
+        helpers = {"app/bin/heybox-music", "app/notices/heybox-music-source.zip",
+                   "app/bin/heybox-mili", "app/notices/heybox-mili-source.zip"}
         for name in helpers:
             self.put(self.package / name, b"helper")
-        self.enterContext(patch.object(project, "music_digests", side_effect=lambda root:
+        self.enterContext(patch.object(project, "helper_digests", side_effect=lambda root:
                                        {name: sha256(b"helper").hexdigest() for name in helpers}))
 
     def test_rejects_changed_music_helper_and_missing_source(self):
@@ -43,6 +44,16 @@ class ProjectTest(unittest.TestCase):
             project.release(self.root)
         binary.write_bytes(b"helper")
         (self.package / "app/notices/heybox-music-source.zip").unlink()
+        with self.assertRaises(ValueError):
+            project.release(self.root)
+
+    def test_rejects_replaced_voice_helper_or_missing_source(self):
+        binary = self.package / "app/bin/heybox-mili"
+        binary.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            project.release(self.root)
+        binary.write_bytes(b"helper")
+        (self.package / "app/notices/heybox-mili-source.zip").unlink()
         with self.assertRaises(ValueError):
             project.release(self.root)
 

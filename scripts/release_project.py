@@ -21,7 +21,7 @@ FILES = {
     "app/heybox": ("heybox", """
         LICENSE.ios27.txt __init__.py __main__.py agent.py app.css app.js assistant.py
         audio.py builtin_music.py cities.txt commands.txt devices.py duplex.py echo.py harness.py
-        hermes-satellite-LICENSE.txt index.html keywords.txt local.py mic_check.py mixer.py models.py music.py
+        hermes-satellite-LICENSE.txt index.html keywords.txt local.py mic_check.py mili.py mixer.py models.py music.py
         music_check.py network.py online_asr.py probe.py server.py settings.py skills.py speech_text.py
         stream_remote.py timers.py turns.py volume.py wakewords.py weather.py
     """),
@@ -29,11 +29,24 @@ FILES = {
         LGPL-2.1.txt README.txt kaldi-LICENSE.txt libffi-LICENSE.txt onnxruntime-LICENSE.txt
         onnxruntime-ThirdPartyNotices.txt pywebrtc-components.txt sherpa-onnx-components.txt
     """),
+    "app/notices/mili": ("docs/notices/mili", """
+        CREDITS.txt OpenCC-LICENSE.txt adler2-LICENSE-MIT.txt
+        bytecount-LICENSE.MIT.txt chibi-LICENSE.txt chibi-NOTICE.txt
+        itoa-LICENSE-MIT.txt jieba-LICENSE.txt jieba-rs-LICENSE.txt
+        memchr-LICENSE-MIT.txt mili-tts-LICENSE.txt mili-tts-NOTICE.txt
+        miniz_oxide-LICENSE-MIT.md.txt musl-COPYRIGHT.txt phrase-pinyin-data-LICENSE.txt
+        pinyin-data-LICENSE.txt proc-macro2-LICENSE-MIT.txt quote-LICENSE-MIT.txt
+        rustc-hash-LICENSE-MIT.txt serde-LICENSE-MIT.txt serde_core-LICENSE-MIT.txt
+        serde_derive-LICENSE-MIT.txt serde_json-LICENSE-MIT.txt syn-LICENSE-MIT.txt
+        tinyvec-LICENSE-MIT.md.txt unicode-ident-LICENSE-MIT.txt unicode-ident-LICENSE-UNICODE.txt
+        unicode-normalization-LICENSE-MIT.txt unicode-normalization-LICENSE-UNICODE.txt weights-LICENSE.txt
+        weights-NOTICE.txt zmij-LICENSE-MIT.txt
+    """),
 }
 # SHA-256 of sorted "<sha256>  app/...<LF>" entries. Recheck on dependency
 # changes, including the uv version. This also covers the wheel RECORD files.
 PINS = {
-    "app/models": "ee07590d3c1cf62dc0cca152da8d48bad0dfeb244207f2676fea817db33a8f0f",
+    "app/models": "ba0bcd76c442d62892b4d2fbf7f2931e571903e928e8619fb91dc570a5039486",
     "app/vendor": "fb5b41af8790e3c52f181048877a688b54515fb3fa90938a17e69f6fb97db281",
 }
 PRIVATE = re.compile(
@@ -68,11 +81,14 @@ def files(folder: Path):
             raise ValueError("工程包含特殊文件")
 
 
-def music_digests(root):
+def helper_digests(root):
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.executable, "-I", "-B", str(root / "scripts/build_music.py"), tmp], check=True)
+        subprocess.run([sys.executable, "-I", "-B", str(root / "scripts/build_voice.py"), tmp,
+                        "--code-only"], check=True)
         return {"app/" + name: hashlib.sha256((Path(tmp) / name).read_bytes()).hexdigest()
-                for name in ("bin/heybox-music", "notices/heybox-music-source.zip")}
+                for name in ("bin/heybox-music", "notices/heybox-music-source.zip",
+                             "bin/heybox-mili", "notices/heybox-mili-source.zip")}
 
 
 def inventory(root: Path):
@@ -87,7 +103,7 @@ def inventory(root: Path):
         raise ValueError("构建说明为空或疑似含个人信息或凭据")
     members = {"README.md": (readme, hashlib.sha256(data).hexdigest())}
     trees = {key: hashlib.sha256() for key in PINS}
-    generated = music_digests(root)
+    generated = helper_digests(root)
     for name in sorted(f.relative_to(package).as_posix() for f in files(package)):
         key = "/".join(name.split("/")[:2])
         if key not in trees and name not in sources and name not in generated:
@@ -96,8 +112,8 @@ def inventory(root: Path):
         data = checked(path, root)
         digest = hashlib.sha256(data).hexdigest()
         if name in generated:
-            if digest != generated.pop(name):
-                raise ValueError(f"音桥与当前源码或构建环境不一致 {name}")
+            if digest != generated.pop(name) or PRIVATE.search(data):
+                raise ValueError(f"本机组件包含私有信息或与源码构建结果不一致 {name}")
         elif key in trees:
             trees[key].update(f"{digest}  {name}\n".encode())
         else:

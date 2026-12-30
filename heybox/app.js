@@ -72,10 +72,25 @@ function updateModes() {
   $("example").textContent = mode === "off" ? "试试“现在几点了”“今天星期几”或“你会做什么”。基础模式不需要大语言模型。" :
     mode === "openclaw" ? "说“问助手，为什么天空是蓝色的？”。每轮重新唤醒并以“问助手”开头。" :
     "例如“为什么天空是蓝色的？”。再次唤醒可追问，说“新对话”可清除本机上下文。";
+  const disclosed = [];
+  if (!field("local_asr").checked) disclosed.push("识别服务会收到唤醒后的指令录音。");
+  if (!field("local_tts").checked) disclosed.push("合成服务会收到待朗读文本。");
+  $("voicePrivacy").hidden = !disclosed.length;
+  $("voicePrivacy").textContent = disclosed.join("") + "更换地址请重填密钥。";
   for (const key of ["asr","tts"]) {
     const local = field("local_" + key).checked;
     $("api-" + key).hidden = local;
-    if (key === "tts") $("voiceField").hidden = local;
+    if (key === "tts") {
+      $("voiceField").hidden = local;
+      const alternate = field("local_voice").value === "luchuan";
+      $("localVoice").hidden = !local || !(saved?.mili_available || alternate);
+      $("localTtsLabel").textContent = saved?.mili_available ? "使用内置中文合成" : "使用内置中文合成 · VITS";
+      $("voiceFallback").textContent = !alternate ?
+        "原声在本机合成。可在「麦克风自检」中试听已保存的音色。" :
+        !saved?.mili_available ? "本机缺少陆川音色，当前使用原声。" :
+        duplex && !field("aec").checked ? "当前使用原声。全双工播报陆川需开启回声消除，以便再次唤醒。" :
+        "陆川在本机合成。合成失败或全双工回声消除不可用时改用原声。";
+    }
   }
 }
 field("dialog").onchange = updateModes;
@@ -102,7 +117,14 @@ for (const [key, title] of [["chat","对话"],["asr","语音识别"],["tts","语
     checkbox.type = "checkbox";
     checkbox.name = "local_" + key;
     checkbox.onchange = updateModes;
-    label.append(checkbox, key === "asr" ? "使用内置中文识别 · Zipformer" : "使用内置中文合成 · VITS");
+    label.append(checkbox);
+    if (key === "asr") label.append("使用内置中文识别 · Zipformer");
+    else {
+      const title = document.createElement("span");
+      title.id = "localTtsLabel";
+      title.textContent = "使用内置中文合成 · VITS";
+      label.append(title);
+    }
     group.append(label);
   }
   apiFields.append(pair);
@@ -168,7 +190,7 @@ async function api(route, data) {
   };
   const timeout = route === "save" ? 160000 : route === "model-dialogue" ? 130000 :
     route === "audio-check" ? 103000 : route === "music-check" ? 70000 :
-    route === "music-bind" ? 45000 : ["mic-check", "speaker-check"].includes(route) ? 25000 : 15000;
+    route === "music-bind" ? 45000 : ["mic-check", "speaker-check", "voice-check"].includes(route) ? 25000 : 15000;
   if (route === "music-bind") options.redirect = "error";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -188,7 +210,7 @@ async function api(route, data) {
 function note(message = "", error = false) {
   const target = (binding.open ? binding : modal())?.querySelector(".feedback") || $("notice");
   // Keep the last row of output controls visible as the status footer grows.
-  const editor = target.closest("#musicSheet")?.querySelector(".editor");
+  const editor = target.closest("#musicSheet,#voiceSheet")?.querySelector(".editor");
   const atEnd = editor && editor.scrollHeight - editor.clientHeight - editor.scrollTop <= 2;
   target.textContent = message;
   target.hidden = !message;
@@ -247,6 +269,9 @@ function controls() {
   $("forecast").disabled = disabled || !saved?.settings.weather_city;
   $("probe").disabled = $("modelCheck").disabled = $("dialogueTest").disabled = disabled;
   $("audioCheck").disabled = disabled || running;
+  const missing = field("local_voice").value === "luchuan" && !saved?.mili_available;
+  $("voiceCheck").disabled = !ready || busy || conflict || disconnected() || running || missing;
+  $("voiceCheck").textContent = running ? "关麦后可静音检查" : "静音检查所选音色";
   $("audioCancel").disabled = false;
   $("aiTab").disabled = $("basicTab").disabled = !ready || busy || conflict;
   $("undo").disabled = busy;
@@ -278,8 +303,9 @@ function controls() {
 function summaries() {
   const c = readForm();
   describe("wakeSheet", c.wake.length ? c.wake.join(" · ") + (c.wake_boost ? " · 增强" : "") : "选择唤醒词");
+  const useLuchuan = c.local_voice === "luchuan" && saved?.mili_available && (!c.duplex || c.aec);
   describe("voiceSheet", (c.duplex ? "全双工 · " : "") + (c.local_asr ? "本地识别" : "外部识别") + " · " +
-    (c.local_tts ? "本地合成" : "外部合成"));
+    (c.local_tts ? useLuchuan ? "陆川" : "本地合成" : "外部合成"));
   describe("modelSheet", c.dialog === "off" ? "基础模式 · 本地指令" :
     c.dialog === "openclaw" ? "OpenClaw · " + c.agent_model : "直连模型 · " + c.chat_model);
   describe("musicSheet", c.music_mode === "builtin" ?
@@ -667,8 +693,9 @@ function mixerLabel(id, device, info, input) {
 }
 function voiceHint() {
   const level = Math.min(saved.settings.volume, +$("voiceLimit").value);
+  const phrase = saved.settings.local_voice === "luchuan" ? "陆川试听" : "本地短句";
   $("voiceHint").textContent = saved.settings.speaker ?
-    "提示音和本地短句 · 本次 " + level + "%。不收音，不改日常音量。请先摘下耳机。" : "选择输出设备后可单独试听，不收音。";
+    "提示音和" + phrase + " · 本次 " + level + "%。不收音，不改日常音量。请先摘下耳机。" : "选择输出设备后可单独试听，不收音。";
 }
 $("voiceLimit").onchange = voiceHint;
 async function openSound() {
@@ -813,6 +840,14 @@ $("micTest").onclick = () => task(async () => {
     clearTimeout(session.timer);
     micSession = null;
   }
+});
+$("voiceCheck").onclick = () => task(async () => {
+  const voice = field("local_voice").value;
+  note("正在本机合成固定短句，不播放、不保存设置…");
+  const info = await api("voice-check", {revision, local_voice:voice});
+  const name = voice === "luchuan" ? "陆川" : "原声";
+  note(name + " · " + info.rate / 1000 + " kHz · " + (info.duration_ms / 1000).toFixed(1) +
+    " 秒语音 · 合成 " + info.elapsed_ms + " ms。未播放，未保存设置。");
 });
 $("speakerCheck").onclick = () => task(async () => {
   const volume = +$("voiceLimit").value;

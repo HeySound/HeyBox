@@ -9,6 +9,7 @@ from secrets import token_hex
 from threading import Event, Lock, Timer
 from time import monotonic
 from urllib.parse import urlsplit
+from weakref import WeakSet
 
 from . import network as outbound
 from .speech_text import without_reasoning
@@ -100,11 +101,13 @@ def _text(data: bytes, label: str, *keys: str | int) -> str:
 
 class Models:
     def __init__(self, asr: Endpoint, chat: Endpoint, tts: Endpoint, voice: str,
-                 *, local_asr=False, local_tts=False,
+                 *, local_asr=False, local_tts=False, local_voice="vits",
                  stream_asr=False, stream_chat=False, stream_tts=False, online_asr=False):
         self.asr, self.chat, self.tts = asr, chat, tts
         self.local_asr, self.local_tts = local_asr, local_tts
         self.online_asr = online_asr
+        self.local_voice = local_voice
+        self._tts_backups: WeakSet[Event] = WeakSet()
         self.stream_asr, self.stream_chat, self.stream_tts = stream_asr, stream_chat, stream_tts
         self.voice = voice
         self._history: deque[tuple[float, str, str, Event | None]] = deque(maxlen=4)
@@ -256,7 +259,14 @@ class Models:
             return
         if self.local_tts:
             from .local import speak_stream
-            yield from speak_stream(text, cancel=cancel)
+            # Separate streamed sentences in the same answer share one cancellation
+            # token. Avoid repeatedly waiting for a hung child in later sentences.
+            with self._lock:
+                voice = "vits" if cancel in self._tts_backups else self.local_voice
+            final_voice = yield from speak_stream(text, cancel=cancel, voice=voice)
+            if voice == "luchuan" and final_voice == "vits":
+                with self._lock:
+                    self._tts_backups.add(cancel)
             return
         from . import stream_remote as remote
         mode = "pcm" if self.stream_tts else "wav"
@@ -266,7 +276,7 @@ class Models:
     def speak(self, text: str) -> bytes:
         if self.local_tts:
             from .local import speak
-            return speak(text)
+            return speak(text, voice=self.local_voice)
         body = self._speech(text, "wav")
         data = self.tts.post("语音合成", "/audio/speech", body, "application/json", 16 << 20)
         # Streaming WAVs may use placeholder chunk lengths. Leave decoding to the player.

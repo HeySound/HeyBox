@@ -20,7 +20,7 @@ ANSWER = "太阳从东方升起。"
 
 
 def decoded_blocks(packet):
-    """Decode the exact VITS WAV again to compare with the callback, at unity gain."""
+    """Decode the exact local WAV again to compare with the callback, at unity gain."""
     source = audio.Player.decode(packet)
     pcm = bytearray()
     while True:
@@ -36,7 +36,7 @@ def decoded_blocks(packet):
     return [block for block in blocks if any(block)]
 
 
-def check(folder):
+def check(folder, *, aec=False, frame_delay=0.002):
     samples = {word: frames(render(word, folder)) for word in (WAKE, FIRST, INTERRUPT, NEXT)}
     heard, queued, closed, interrupted = Event(), Event(), Event(), Event()
 
@@ -64,7 +64,7 @@ def check(folder):
         thread.start()
         stack.callback(thread.join)
         stack.callback(server.shutdown)
-        config = dict(settings.DEFAULTS, duplex=True, aec=False, local_asr=True, local_tts=True,
+        config = dict(settings.DEFAULTS, duplex=True, aec=aec, local_asr=True, local_tts=True,
                       volume=100, dialog="model", stream_chat=True, chat_key="", chat_model="fixture",
                       chat_url=f"http://127.0.0.1:{server.server_port}/v1")
         stack.enter_context(patch.object(assistant, "open_devices"))
@@ -127,7 +127,7 @@ def check(folder):
                 pcm = next(active)
             else:
                 pcm = next(samples[INTERRUPT], SILENCE) if queued.is_set() and not interrupted.is_set() else SILENCE
-                sleep(0.002)  # Accelerate the callback clock but let the model worker run.
+                sleep(frame_delay)  # The lab can also replay at 20 ms per block.
             capture.send(pcm)
             return read()
 

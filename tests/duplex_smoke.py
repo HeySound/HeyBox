@@ -15,13 +15,13 @@ SILENCE = bytes(audio.FRAME * 2)
 BLOCK = audio.OUTPUT_RATE * audio.FRAME // audio.RATE
 
 
-def check(folder, *, joined=False):
+def check(folder, *, joined=False, aec=False, frame_delay=0.002):
     first, replacement = "你能做什么", "音乐静音"
     initial, interrupt = "你好小飞", "小飞小飞"
     samples = {text: frames(render(text, folder)) for text in (initial, first, interrupt, replacement)}
     if joined:
         samples[interrupt] = samples[replacement] = frames(render(interrupt + replacement, folder))
-    config = dict(settings.DEFAULTS, duplex=True, aec=False, local_asr=True, local_tts=True, dialog="off")
+    config = dict(settings.DEFAULTS, duplex=True, aec=aec, local_asr=True, local_tts=True, dialog="off")
     with ExitStack() as stack:
         stack.enter_context(patch.object(assistant, "open_devices"))
         reports = []
@@ -67,7 +67,7 @@ def check(folder, *, joined=False):
                 if any(output.send(BLOCK)):
                     audible += 1
                 pcm = next(samples[interrupt], SILENCE) if audible else SILENCE
-                sleep(0.002)  # Accelerated clock. Allow CPU inference to run.
+                sleep(frame_delay)  # The lab can also replay at 20 ms per block.
             capture.send(pcm)
             return original_frame()
 
@@ -76,7 +76,8 @@ def check(folder, *, joined=False):
         stack.enter_context(patch.object(recorder, "frame", new=tick))
         result = session.converse()
         assert result == "", result
-        assert [call.args[0] for call in commands.call_args_list] == [first, replacement]
+        dispatched = [call.args[0] for call in commands.call_args_list]
+        assert dispatched == [first, replacement], (dispatched, audible, wake.matched, reports[-3:])
         tokens = [call.kwargs["cancel"] for call in commands.call_args_list]
         assert audible and wake.matched == interrupt
         assert tokens[0].is_set() and not tokens[1].is_set()

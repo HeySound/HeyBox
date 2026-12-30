@@ -210,6 +210,17 @@ class DuplexTurn:
         return heard
 
     def _monitor(self, job, worker):
+        echo = getattr(self.recorder, "echo", None)
+        interrupted = False
+        try:
+            completed = self._wait_for_output(job, worker, echo)
+            interrupted = not completed and self.box.local_asr
+            return completed
+        finally:
+            if echo is not None:
+                echo.monitor_wake(False, interrupted=interrupted)
+
+    def _wait_for_output(self, job, worker, echo):
         self.wake.reset()
         deadline = monotonic() + 120
         previous = None
@@ -222,6 +233,8 @@ class DuplexTurn:
                     return True
             if not started and job.output.ready.is_set():
                 self.player.start_prompt(job.output)
+                if echo is not None:
+                    echo.monitor_wake(True)
                 started = True
             state = "正在回答" if started else job.state
             if state != previous:
