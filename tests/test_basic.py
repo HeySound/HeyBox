@@ -81,6 +81,27 @@ class LocalSpeakerTest(unittest.TestCase):
         self.assertEqual(self.speaker.index, 1)
         self.music.search.assert_not_called()
 
+    def test_music_question_homophone_cannot_start_a_search(self):
+        questions = ("播放音乐事什么意思", "放一下音乐事什么意思？", "请问播放音乐事什么意思")
+        for phrase in questions:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.say(phrase), harness.skills.GUIDANCE)
+                self.assertEqual(harness.intent(phrase), ("chat", phrase))
+        self.music.search.assert_not_called()
+        self.music.random_songs.assert_not_called()
+        self.music.download.assert_not_called()
+        self.assertIsNone(self.player.song)
+
+        # Send the original transcript to chat. Keep homophones in real titles.
+        self.config["dialog"] = "model"
+        chat = self.new_speaker()
+        chat.handle(questions[0], stream=True)
+        self.models.reply_stream.assert_called_once()
+        self.assertEqual(self.models.reply_stream.call_args.args, (questions[0],))
+        self.music.search.assert_not_called()
+        for title in ("音乐故事", "音乐是什么颜色", "《音乐事什么意思》", "事什么意思"):
+            self.assertEqual(harness.intent("播放" + title), ("play", title))
+
     def test_spoken_music_request_retries_one_read_only(self):
         for phrase, method in (("播放音乐", "random_songs"), ("播放测试歌曲", "search"),
                                ("播放我的收藏", "favorites"), ("播放歌单通勤", "playlist")):
